@@ -87,6 +87,7 @@ promises/promises.php|Promises
 reach/reach.php|Reach
 trusted/trusted.php|Trusted
 trumpet/trumpet.php|Trumpet
+confur/confur.php|Confur
 TXT;
 
     /**

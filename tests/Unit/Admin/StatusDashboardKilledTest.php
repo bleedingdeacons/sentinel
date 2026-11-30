@@ -98,4 +98,28 @@ final class StatusDashboardKilledTest extends AdminTestCase
         $this->assertStringContainsString('Fellowship', $html);
         $this->assertStringContainsString('Unavailable', $html);
     }
+
+    /**
+     * Confur boots from `unity/loaded` and reads its groups from Unity's
+     * GroupRepository, so a kill switch leaves it active but with no status
+     * page, no registrations and no answer saves. It is stood down with the
+     * rest.
+     */
+    #[PreserveGlobalState(false)]
+    #[Test]
+    #[RunInSeparateProcess]
+    public function render_stands_confur_down_with_the_other_unity_dependents(): void
+    {
+        define('UNITY_KILL', true);
+
+        $this->makePlugin('unity/unity.php', '2026-11-30');
+        $this->makePlugin('confur/confur.php', '2026-11-30');
+        $this->activePlugins = ['unity/unity.php', 'confur/confur.php'];
+        $this->monitor("unity/unity.php|Unity", "confur/confur.php|Confur");
+
+        $html = $this->capture([StatusDashboard::class, 'render']);
+
+        $this->assertStringContainsString('Confur', $html);
+        $this->assertStringContainsString('Unavailable', $html);
+    }
 }

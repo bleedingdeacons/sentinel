@@ -89,6 +89,17 @@ describe('plugin list parsing', function () {
             ->and(SettingsPage::getMandatoryPlugins())->not->toHaveKey('promises');
     });
 
+    // Confur is optional: it runs only on the sites collecting Questions for
+    // Conference, and a site without it has nothing missing.
+    it('monitors Confur as an optional plugin', function () {
+        $plugins = SettingsPage::getOptionalPlugins();
+
+        expect($plugins)->toHaveKey('confur')
+            ->and($plugins['confur']['file'])->toBe('confur/confur.php')
+            ->and($plugins['confur']['label'])->toBe('Confur')
+            ->and(SettingsPage::getMandatoryPlugins())->not->toHaveKey('confur');
+    });
+
     // Fellowship is mandatory rather than optional, which is a deliberate
     // difference from Reach and Promises beside it.
     //
