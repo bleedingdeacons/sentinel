@@ -38,6 +38,7 @@ Sentinel adds a WordPress admin dashboard widget that monitors the health of the
 - **Monitor** — the server side of the Monitor app, moved from Reach: handset sign-in (Google, Microsoft, Facebook or password), sealed push alerts over Firebase, acknowledgement, replies and the member directory, all under `sentinel/v1`. Optional: it boots only when Unity is active, needs Scrutiny for audit logging, and stands down with `SENTINEL_MONITOR_KILL`. Configured under **Sentinel → Monitor Settings**.
 - **Error alerts** — when a log entry (or a PHP fatal) matches a rule, the Monitor handsets an admin has opted in on **Sentinel → Monitor Devices** are paged. Rules on **Sentinel → Monitor Settings** pick the plugin (log channel, or `*` for any) and the level an alert starts from, ring it red, yellow or blue (or not at all), and set a timeout that holds repeats of the same error back; a plugin's own rule overrides the `*` rules for the levels it covers. Repeats are counted and reported, and an hourly cap covers all rules. Only the channel, level, message and file are sent, never the log context. Works when Unity is down.
 - **Journal** — durable JSON records, kept apart from the log. Any plugin can call `wp_journal()` or use the `HasJournal` trait with JSON text or a PHP object; each entry gets a uuid and a site-time timestamp, and **Sentinel → Journal** lists them by channel.
+- **MCP server** — the log and the journal over the Model Context Protocol, so an assistant such as Claude can summarise and search what the suite has logged and recorded. See [MCP server](#mcp-server).
 - **Lightweight** — minimal footprint; a single dashboard widget class with bundled CSS and JS.
 
 ---
@@ -65,7 +66,7 @@ No configuration is required. The dashboard widget appears automatically once th
 - **WordPress** 6.0+
 - **PHP** 8.4+
 
-The dashboard and logger do not depend on any other Intergroup plugin — they simply monitor whichever ones are installed. The Monitor module additionally needs **Unity** and **Scrutiny** active, and bundles the **Guardian** OAuth library in `vendor/`.
+The dashboard and logger do not depend on any other Intergroup plugin — they simply monitor whichever ones are installed. The Monitor module additionally needs **Unity** and **Scrutiny** active, and bundles the **Guardian** OAuth library in `vendor/`. The MCP server's API key comes from the bundled **Warden** library.
 
 ---
 
@@ -112,6 +113,12 @@ sentinel/
     │   ├── sentinel-logger.php     # Shared mu-plugin (deployed to mu-plugins/): logger and journal
     │   ├── HasLogger.php            # Convenience trait for other plugins
     │   └── LoggerManager.php        # Deploy/remove lifecycle for the mu-plugin
+    ├── Mcp/                         # MCP server over the log and journal (sentinel/v1/mcp)
+    │   ├── McpModule.php            # Boot and the tool registry
+    │   ├── McpController.php        # REST transport and API-key auth
+    │   ├── Server.php               # JSON-RPC dispatch
+    │   ├── Store/                   # Log and journal queries
+    │   └── Tools/                   # One class per tool
     └── Monitor/                     # Server side of the Monitor app (optional; boots on unity/loaded)
         ├── Plugin.php               # Boot, routes, cron, the 503 guard
         ├── MonitorServices.php      # Unity-free services (settings, repositories, FCM)
@@ -174,6 +181,63 @@ MyPlugin::journal((object) ['event' => 'shift_swapped']); // or a PHP object (or
 Both return the new entry's uuid, or `null` when nothing was recorded — a string that is not valid JSON, a value `json_encode()` refuses, or a failed insert. Neither throws; the reason is logged on the same channel. The `sentinel_journal_recorded` action fires with the id, channel and stored JSON after each write. Like `HasLogger`, a sibling plugin keeps its own copy of the trait in its own namespace.
 
 **Sentinel → Journal** lists entries newest first, 50 to a page, filterable by channel, with each entry's JSON pretty-printed under a disclosure. It is read-only: there is no clear button.
+
+### MCP server
+
+Sentinel serves an MCP (Model Context Protocol) endpoint over the log and the
+journal at `/wp-json/sentinel/v1/mcp`. It is ported from Promises' server and
+works the same way: MCP revision 2026-07-28, stateless, one JSON-RPC request
+per `POST`, tools only. It needs no other plugin, like the logger itself.
+
+**Sentinel → MCP** issues the single API key (Argon2id-hashed in the
+non-autoloaded `sentinel_mcp_settings` option, shown once), shows the endpoint
+and the command that connects Claude Code, and holds the one switch:
+**Allow journal entries**. Without a key the endpoint rejects every request.
+Clients send the key as `Authorization: Bearer <key>` or `X-API-Key`.
+
+The key code is the suite's **Warden** library (`bleedingdeacons/warden`,
+bundled in `vendor/` like Guardian): `McpSettings` implements Warden's
+`SingleKeyStorage`, the key panel is its `SingleKeyAdminSection`, and every
+route's `permission_callback` goes through its `OncePerRequest`, because
+WordPress calls that callback again from `rest_send_allow_header()` and would
+otherwise verify each request three times.
+
+| Tool | |
+|---|---|
+| `sentinel_log_summary` | Entries per channel and level, and the span the log still holds |
+| `sentinel_log_query` | Search by channel, minimum level, text in message or context, UTC window, request id |
+| `sentinel_log_get` | One entry with its whole context, decoded |
+| `sentinel_journal_summary` | Journal channels with counts and first/last times |
+| `sentinel_journal_query` | Search by channel, text anywhere in the JSON, site-time window |
+| `sentinel_journal_get` | One entry by uuid |
+| `sentinel_journal_record` | Adds an entry on the `mcp` channel — registered only when journal entries are allowed |
+
+The tool registry is the permission model, as in Promises: a tool that is not
+registered is not listed and cannot be called. Log times are UTC (the logger
+stamps them with `gmdate()`), journal times are site time, and the tools name
+the clock in every time field. List results truncate long log context; journal
+`data` is returned as the database's JSON text — not re-encoded by PHP, but
+normalised by MySQL's `json` column on write (key order, spacing, numbers as
+doubles).
+The record tool cannot choose its channel, so nothing over MCP can write as a
+plugin.
+
+`GET /wp-json/sentinel/v1/mcp/health` (same key) answers with the version and
+the registered tool names. `define('SENTINEL_MCP_KILL', true)` in
+`wp-config.php` stops the routes being registered at all.
+
+#### Claude Code plugin
+
+`claude-plugin/` is a Claude Code plugin that connects to this server; the
+repository root's `.claude-plugin/marketplace.json` publishes it. Neither is
+part of the WordPress build.
+
+```
+/plugin install sentinel --marketplace bleedingdeacons/sentinel
+```
+
+Claude Code asks for the endpoint and the key when the plugin is enabled (the
+key is stored as a secret). See [claude-plugin/README.md](claude-plugin/README.md).
 
 ### Settings
 

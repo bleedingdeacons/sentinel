@@ -109,6 +109,12 @@ class PluginBuilder
             '.phpunit.cache',
             'phpstan-baseline.neon',
             '.claude',
+
+        // The Claude Code plugin and its marketplace manifest. They are
+        // installed into Claude Code from the repository, not from the
+        // WordPress plugin, and have no use on a site.
+            'claude-plugin',
+            '.claude-plugin',
     ];
 
     // Files and directories to exclude in dev builds

@@ -212,6 +212,12 @@ if (!class_exists('Sentinel_Test_Wpdb')) {
             return $query;
         }
 
+        /** As WordPress escapes LIKE wildcards. */
+        public function esc_like(string $text): string
+        {
+            return addcslashes($text, '_%\\');
+        }
+
         public function query(string $query): int
         {
             $this->queries[] = $query;

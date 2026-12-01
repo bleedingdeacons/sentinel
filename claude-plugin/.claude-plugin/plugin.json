@@ -1,0 +1,28 @@
+{
+  "name": "sentinel",
+  "version": "1.0.0",
+  "description": "Connects Claude to a WordPress site's Sentinel log and journal over MCP: summarise and search what the Bleeding Deacons plugins have logged, read journal entries, and (when the site allows it) record new ones.",
+  "author": {
+    "name": "The Bleeding Deacons",
+    "email": "thebleedingdeacons@gmail.com"
+  },
+  "homepage": "https://github.com/bleedingdeacons/sentinel",
+  "repository": "https://github.com/bleedingdeacons/sentinel",
+  "license": "MIT (Modified)",
+  "keywords": ["wordpress", "logging", "journal", "mcp", "sentinel"],
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Sentinel MCP endpoint",
+      "description": "The site's endpoint, shown on Sentinel → MCP, e.g. https://example.org/wp-json/sentinel/v1/mcp",
+      "required": true
+    },
+    "api_key": {
+      "type": "string",
+      "title": "API key",
+      "description": "The key generated on Sentinel → MCP (starts snt_).",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}
