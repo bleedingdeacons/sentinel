@@ -25,6 +25,7 @@ Sentinel adds a WordPress admin dashboard widget that monitors the health of the
 * **Monitor** — the server side of the Monitor app: handset sign-in, sealed push alerts, acknowledgement and messaging under `sentinel/v1`. Optional; needs Unity and Scrutiny.
 * **Error alerts** — log entries and PHP fatals page the Monitor handsets an admin has opted in, by rules that pick the plugin and level, the alert level (red, yellow, blue or off) and a timeout per error, under an hourly cap.
 * **Journal** — durable JSON records in their own table, written with `wp_journal()` or the `HasJournal` trait (JSON text or a PHP object), each with a uuid and a site-time timestamp, listed under Sentinel → Journal.
+* **MCP server** — the log and the journal over the Model Context Protocol at `/wp-json/sentinel/v1/mcp`, so an assistant such as Claude can summarise and search them. One API key, issued on Sentinel → MCP; journal writes (on an `mcp` channel) are off unless an admin allows them. A Claude Code plugin that connects to it lives in the repository's `claude-plugin` folder. Stands down with `SENTINEL_MCP_KILL`.
 * **Lightweight** — minimal footprint; a single dashboard widget class with bundled CSS and JS.
 
 == Installation ==

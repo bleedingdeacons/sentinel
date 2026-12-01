@@ -12,10 +12,12 @@ if (!defined('ABSPATH')) {
 use Sentinel\Admin\StatusDashboard;
 use Sentinel\Admin\JournalPage;
 use Sentinel\Admin\LogViewerPage;
+use Sentinel\Admin\McpPage;
 use Sentinel\Admin\SettingsPage;
 use Sentinel\Admin\UnityControlPage;
 use Sentinel\Journal\HasJournal;
 use Sentinel\Logger\HasLogger;
+use Sentinel\Mcp\McpModule;
 
 /**
  * Main Sentinel Plugin Class
@@ -56,6 +58,14 @@ class Plugin
 
         self::$initialized = true;
 
+        // The MCP endpoint over the log and journal. Not admin-only: it is a
+        // REST route, so it has to be registered on REST requests.
+        try {
+            McpModule::init();
+        } catch (\Throwable $e) {
+            self::logError('MCP server failed to initialise: ' . $e->getMessage());
+        }
+
         // Initialize the dashboard widget, log viewer and settings (admin only)
         if (is_admin()) {
             add_action('admin_menu', [self::class, 'registerTopLevelMenu']);
@@ -72,6 +82,12 @@ class Plugin
                 JournalPage::init();
             } catch (\Throwable $e) {
                 self::logError('JournalPage failed to initialise: ' . $e->getMessage());
+            }
+
+            try {
+                McpPage::init();
+            } catch (\Throwable $e) {
+                self::logError('McpPage failed to initialise: ' . $e->getMessage());
             }
 
             SettingsPage::init();

@@ -1,0 +1,253 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Sentinel\Tests\Unit\Mcp;
+
+use BleedingDeacons\WpMocks\WpState;
+use Sentinel\Mcp\JsonRpc;
+use Sentinel\Mcp\McpController;
+use Sentinel\Mcp\McpModule;
+use Sentinel\Mcp\McpSettings;
+use Sentinel\Mcp\Server;
+use Sentinel\Mcp\ToolRegistry;
+use Warden\KeyFormat;
+use Warden\SingleKey\SingleKey;
+use Warden\SingleKey\SingleKeyStorage;
+use WP_Error;
+use WP_REST_Request;
+use WP_REST_Response;
+
+/*
+ * The transport: authentication, body handling and the routes.
+ *
+ * One real key is generated per test. Argon2id is slow on purpose, so the
+ * suite pays for it here rather than faking the hash and testing nothing.
+ */
+
+beforeEach(function () {
+    WpState::$restRoutes = [];
+    $this->settings = new McpSettings();
+    $this->keys = McpModule::key($this->settings);
+    $this->tools = new ToolRegistry();
+    $this->controller = new McpController(new Server($this->tools), $this->keys, $this->tools);
+});
+
+const WRONG_KEY = 'snt_0000000000000000000000000000000000000000000000000000000000000000';
+
+function mcpRequest(string $body = '', array $headers = [], string $route = '/sentinel/v1/mcp'): WP_REST_Request
+{
+    return new WP_REST_Request([], $route, array_change_key_case($headers, CASE_LOWER), $body);
+}
+
+describe('routes', function () {
+    it('registers /mcp and /mcp/health under sentinel/v1', function () {
+        $this->controller->registerRoutes();
+
+        expect(array_column(WpState::$restRoutes, 'route'))->toBe(['/mcp', '/mcp/health'])
+            ->and(array_unique(array_column(WpState::$restRoutes, 'namespace')))->toBe(['sentinel/v1']);
+    });
+
+    it('builds the endpoint URL from rest_url()', function () {
+        expect(McpController::endpointUrl())->toBe('https://example.test/wp-json/sentinel/v1/mcp');
+    });
+});
+
+describe('authenticate', function () {
+    it('accepts the key as a bearer token', function () {
+        $key = $this->keys->generate();
+
+        expect($this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer ' . $key])))->toBeTrue();
+    });
+
+    it('accepts the key in X-API-Key', function () {
+        $key = $this->keys->generate();
+
+        expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+
+    it('rejects a wrong key with 401', function () {
+        $this->keys->generate();
+
+        $result = $this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer ' . WRONG_KEY]));
+
+        expect($result)->toBeInstanceOf(WP_Error::class)
+            ->and($result->get_error_data()['status'])->toBe(401);
+    });
+
+    it('rejects everything while no key is configured', function () {
+        expect($this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer '])))->toBeInstanceOf(WP_Error::class)
+            ->and($this->controller->authenticate(mcpRequest()))->toBeInstanceOf(WP_Error::class);
+    });
+
+    it('verifies a key once per request however often WordPress asks', function () {
+        // Dispatch plus rest_send_allow_header() asking for POST and GET.
+        // SingleKey reads the stored hash once per verify of a key-shaped
+        // string, so the storage's read count is the verify count.
+        $storage = new CountingKeyStorage();
+        $controller = new McpController(new Server($this->tools), new SingleKey($storage, new KeyFormat('snt_')), $this->tools);
+
+        $request = mcpRequest('', ['Authorization' => 'Bearer ' . WRONG_KEY]);
+        $results = [$controller->authenticate($request), $controller->authenticate($request), $controller->authenticate($request)];
+
+        expect($results)->each->toBeInstanceOf(WP_Error::class)
+            ->and($storage->reads)->toBe(1);
+    });
+
+    it('checks a different request afresh', function () {
+        $key = $this->keys->generate();
+
+        expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY])))->toBeInstanceOf(WP_Error::class)
+            ->and($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+
+    it('still accepts a key issued before Warden', function () {
+        // What Sentinel's own ApiKeyManager stored: same format, same hash.
+        $legacy = 'snt_' . str_repeat('ab', 32);
+        $this->settings->save([
+            'api_key_hash' => password_hash($legacy, PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1]),
+            'api_key_prefix' => substr($legacy, 0, 12),
+            'api_key_created_at' => '2026-12-01 00:00:00',
+        ]);
+
+        expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $legacy])))->toBeTrue();
+    });
+
+    it('rejects a key that has been revoked', function () {
+        $key = $this->keys->generate();
+        $this->keys->revoke();
+
+        expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeInstanceOf(WP_Error::class);
+    });
+});
+
+describe('handle', function () {
+    it('answers a request with HTTP 200', function () {
+        $response = $this->controller->handle(mcpRequest('{"jsonrpc":"2.0","id":7,"method":"ping"}'));
+
+        expect($response->get_status())->toBe(200)
+            ->and($response->get_data()['id'])->toBe(7);
+    });
+
+    it('answers a body that is not JSON with a parse error', function () {
+        $data = $this->controller->handle(mcpRequest('{nope'))->get_data();
+
+        expect($data['error']['code'])->toBe(JsonRpc::PARSE_ERROR);
+    });
+
+    it('refuses a batch', function () {
+        $data = $this->controller->handle(mcpRequest('[{"jsonrpc":"2.0","id":1,"method":"ping"}]'))->get_data();
+
+        expect($data['error']['code'])->toBe(JsonRpc::INVALID_REQUEST)
+            ->and($data['error']['message'])->toContain('Batched');
+    });
+
+    it('acknowledges a notification with 202 and no body', function () {
+        $response = $this->controller->handle(mcpRequest('{"jsonrpc":"2.0","method":"notifications/initialized"}'));
+
+        expect($response->get_status())->toBe(202)
+            ->and($response->get_data())->toBeNull();
+    });
+});
+
+describe('GET and health', function () {
+    it('answers GET on /mcp with 405', function () {
+        expect($this->controller->streamNotSupported()->get_status())->toBe(405);
+    });
+
+    it('reports the tool list on health', function () {
+        $data = $this->controller->health()->get_data();
+
+        expect($data['status'])->toBe('ok')
+            ->and($data['server'])->toBe('sentinel')
+            ->and($data['tools'])->toBe([]);
+    });
+
+    it('corrects Allow to POST on /mcp only', function () {
+        $mcp = new WP_REST_Response();
+        $this->controller->correctAllowHeader($mcp, null, mcpRequest());
+
+        $health = new WP_REST_Response();
+        $this->controller->correctAllowHeader($health, null, mcpRequest('', [], '/sentinel/v1/mcp/health'));
+
+        expect($mcp->get_headers())->toBe(['Allow' => 'POST'])
+            ->and($health->get_headers())->toBe([]);
+    });
+});
+
+describe('settings', function () {
+    it('keeps the plain key out of the option row', function () {
+        $key = $this->keys->generate();
+
+        $stored = WpState::$options[McpSettings::OPTION_KEY];
+
+        expect(json_encode($stored))->not->toContain(substr($key, 12))
+            ->and($stored['api_key_prefix'])->toBe(substr($key, 0, 12))
+            ->and($key)->toStartWith('snt_');
+    });
+
+    it('defaults to no key and no journal writes', function () {
+        expect($this->keys->isIssued())->toBeFalse()
+            ->and($this->settings->keyHash())->toBe('')
+            ->and($this->settings->allowJournalWrites())->toBeFalse();
+    });
+
+    it('keeps the key in the same three fields as before Warden', function () {
+        $this->keys->generate();
+
+        expect(WpState::$options[McpSettings::OPTION_KEY])->toHaveKeys(['api_key_hash', 'api_key_prefix', 'api_key_created_at'])
+            ->and(WpState::$options[McpSettings::OPTION_KEY]['api_key_hash'])->toStartWith('$argon2id$');
+    });
+
+    it('clears all three on revoke, leaving the switches alone', function () {
+        $this->settings->save(['allow_journal_writes' => true]);
+        $this->keys->generate();
+        $this->keys->revoke();
+
+        expect($this->settings->keyHash())->toBe('')
+            ->and($this->settings->keyDisplayPrefix())->toBe('')
+            ->and($this->settings->keyCreatedAt())->toBe('')
+            ->and($this->settings->allowJournalWrites())->toBeTrue();
+    });
+
+    it('ignores keys it does not know when saving', function () {
+        $this->settings->save(['allow_journal_writes' => true, 'surprise' => 1]);
+
+        expect(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('surprise')
+            ->and($this->settings->allowJournalWrites())->toBeTrue();
+    });
+});
+
+/**
+ * Key storage that counts reads of the hash — one per verify of a key-shaped
+ * string — and has no key, so every verify fails.
+ */
+class CountingKeyStorage implements SingleKeyStorage
+{
+    public int $reads = 0;
+
+    public function keyHash(): string
+    {
+        $this->reads++;
+
+        return '';
+    }
+
+    public function keyDisplayPrefix(): string
+    {
+        return '';
+    }
+
+    public function keyCreatedAt(): string
+    {
+        return '';
+    }
+
+    public function storeKey(string $hash, string $displayPrefix, string $createdAt): void
+    {
+    }
+
+    public function clearKey(): void
+    {
+    }
+}

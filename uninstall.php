@@ -39,6 +39,9 @@ if (file_exists($logger_manager)) {
 
     // Clean up our own options regardless
     delete_option('sentinel_drop_table_on_uninstall');
+
+    // The MCP server's key hash and switches (Sentinel\Mcp\McpSettings).
+    delete_option('sentinel_mcp_settings');
 }
 
 // Load the SettingsPage class to remove wp-config.php constants

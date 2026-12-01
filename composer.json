@@ -11,6 +11,11 @@
     ],
     "repositories": [
         {
+            "name": "warden",
+            "type": "vcs",
+            "url": "https://github.com/bleedingdeacons/warden"
+        },
+        {
             "type": "vcs",
             "url": "https://github.com/bleedingdeacons/guardian"
         },
@@ -24,7 +29,8 @@
         "ext-json": "*",
         "ext-mbstring": "*",
         "ext-openssl": "*",
-        "bleedingdeacons/guardian": "^1.0"
+        "bleedingdeacons/guardian": "^1.0",
+        "bleedingdeacons/warden": "^1.0"
     },
     "require-dev": {
         "bleedingdeacons/wp-mocks": "^3.0",
