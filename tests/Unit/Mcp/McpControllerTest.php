@@ -175,6 +175,40 @@ describe('GET and health', function () {
     });
 });
 
+// SiteGround's proxy cache served Promises' authenticated GET /health to a
+// request with no key. These routes say no-store themselves rather than
+// relying on Monitor, which boots only with Unity.
+describe('no-store', function () {
+    it('marks /mcp and /mcp/health responses, refusals included, as never to be cached', function (string $route, int $status) {
+        $response = $this->controller->noStore(new WP_REST_Response(null, $status), null, mcpRequest('', [], $route));
+
+        expect($response->get_headers()['Cache-Control'] ?? '')->toContain('no-store')->toContain('private');
+    })->with([
+        'mcp' => ['/sentinel/v1/mcp', 200],
+        'health' => ['/sentinel/v1/mcp/health', 200],
+        'a refusal' => ['/sentinel/v1/mcp/health', 401],
+        'the 405 on GET' => ['/sentinel/v1/mcp', 405],
+    ]);
+
+    it('leaves other routes alone, Monitor\'s included', function (string $route) {
+        $response = $this->controller->noStore(new WP_REST_Response(), null, mcpRequest('', [], $route));
+
+        expect($response->get_headers())->not->toHaveKey('Cache-Control');
+    })->with(['/sentinel/v1/alerts', '/sentinel/v1/mcpx', '/wp/v2/posts']);
+
+    it('passes through anything that is not a response', function () {
+        $error = new WP_Error('nope', 'nope');
+
+        expect($this->controller->noStore($error, null, mcpRequest()))->toBe($error);
+    });
+
+    it('is hooked on rest_post_dispatch', function () {
+        $this->controller->registerRoutes();
+
+        expect(has_filter('rest_post_dispatch', [$this->controller, 'noStore']))->not->toBeFalse();
+    });
+});
+
 describe('settings', function () {
     it('keeps the plain key out of the option row', function () {
         $key = $this->keys->generate();

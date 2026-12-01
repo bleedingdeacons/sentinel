@@ -97,6 +97,40 @@ class McpController
 
         // After WordPress's own rest_send_allow_header() at priority 10.
         add_filter('rest_post_dispatch', [$this, 'correctAllowHeader'], 20, 3);
+
+        // Nothing here may be cached; see noStore().
+        add_filter('rest_post_dispatch', [$this, 'noStore'], 20, 3);
+    }
+
+    /**
+     * Mark every response from /mcp and /mcp/health `no-store, private`.
+     *
+     * These routes are authenticated by an API key header, which shared caches
+     * do not recognise, and WordPress sends REST no-cache headers only to
+     * logged-in users. On the test site SiteGround's proxy cache stored
+     * Promises' authenticated `GET /health` and served it to a request with
+     * no key. Sentinel's routes escaped only because Monitor marks the whole
+     * sentinel/v1 namespace no-store — and Monitor boots only with Unity, so
+     * on a site without it these routes would have been cached too. So they
+     * say it themselves.
+     *
+     * @param mixed $response
+     * @param mixed $server
+     * @return mixed
+     */
+    public function noStore($response, $server, WP_REST_Request $request)
+    {
+        if (!$response instanceof WP_REST_Response) {
+            return $response;
+        }
+
+        $route = '/' . ltrim($request->get_route(), '/');
+
+        if ($route === '/' . self::NAMESPACE . self::ROUTE || str_starts_with($route, '/' . self::NAMESPACE . self::ROUTE . '/')) {
+            $response->header('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0, private');
+        }
+
+        return $response;
     }
 
     /**
