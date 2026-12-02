@@ -40,7 +40,7 @@ it('says there is no key until one is generated', function () {
 
     expect($html)->toContain('No key has been generated')
         ->toContain('https://example.test/wp-json/sentinel/v1/mcp')
-        ->toContain('claude mcp add --transport http sentinel')
+        ->toContain('claude mcp add --scope user --transport http sentinel-example-test https://example.test/wp-json/sentinel/v1/mcp')
         ->toContain('Bearer &lt;your API key&gt;')
         ->toContain('/plugin install sentinel --marketplace bleedingdeacons/sentinel');
 });

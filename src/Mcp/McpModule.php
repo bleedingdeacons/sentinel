@@ -60,7 +60,9 @@ final class McpModule
         $settings = new McpSettings();
         $tools = self::tools($settings);
 
-        (new McpController(new Server($tools), self::key($settings), $tools))->registerRoutes();
+        $site = SiteIdentity::current();
+
+        (new McpController(new Server($tools, $site), self::key($settings), $tools, $site))->registerRoutes();
     }
 
     /**

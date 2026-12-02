@@ -30,11 +30,31 @@ and journal**, through the MCP server Sentinel serves at
 
    Change them later with `claude plugin configure sentinel`.
 
-Without the plugin, the same server can be added directly:
+The plugin connects **one** site. To connect several, skip it and add each
+site as its own server, as below.
+
+## Several sites in one session
+
+Add each Sentinel as a separate MCP server with its own name and key. Each
+site's **Sentinel → MCP** page shows the command, already filled in, with a
+name taken from the site's address (so a test copy and the live site never
+share one):
 
 ```
-claude mcp add --transport http sentinel https://example.org/wp-json/sentinel/v1/mcp --header "Authorization: Bearer snt_…"
+claude mcp add --scope user --transport http sentinel-test https://aa-bristol.org/amber/wp-json/sentinel/v1/mcp --header "Authorization: Bearer snt_…"
+claude mcp add --scope user --transport http sentinel-live https://aa-bristol.org/wp-json/sentinel/v1/mcp --header "Authorization: Bearer snt_…"
 ```
+
+Any names work, as long as they differ. Claude Code prefixes every tool with
+its server's name — `mcp__sentinel-test__sentinel_log_query`,
+`mcp__sentinel-live__sentinel_log_query` — so one session can query each site
+separately or compare them. Every server also opens its instructions with the
+site it belongs to (from 3.8.0), and `/mcp/health` reports it, so results are
+attributed to the right site.
+
+`claude mcp list` shows each server and whether it connects; new servers
+appear in sessions started after they are added. Remove one with
+`claude mcp remove sentinel-test -s user`.
 
 ## Tools
 
