@@ -12,6 +12,7 @@ if (!defined('ABSPATH')) {
 use Sentinel\Mcp\McpController;
 use Sentinel\Mcp\McpModule;
 use Sentinel\Mcp\McpSettings;
+use Sentinel\Mcp\SiteIdentity;
 use Sentinel\Plugin;
 use Warden\SingleKey\SingleKeyAdminSection;
 
@@ -117,13 +118,25 @@ class McpPage
         echo '<h2>' . esc_html__('API key', 'sentinel') . '</h2>';
         $keySection->render($newKey);
 
+        $serverName = SiteIdentity::current()->mcpServerName();
+
         echo '<h2>' . esc_html__('Connect Claude Code', 'sentinel') . '</h2>';
-        echo '<p>' . esc_html__('Either register the server directly:', 'sentinel') . '</p>';
+        echo '<p>' . esc_html__('Register this site as an MCP server, available in every project:', 'sentinel') . '</p>';
         echo '<pre style="user-select:all;white-space:pre-wrap;background:#f6f7f7;padding:8px 12px;">'
-            . esc_html(sprintf('claude mcp add --transport http sentinel %s --header "Authorization: Bearer %s"', $endpoint, $shownKey))
+            . esc_html(sprintf(
+                'claude mcp add --scope user --transport http %s %s --header "Authorization: Bearer %s"',
+                $serverName,
+                $endpoint,
+                $shownKey
+            ))
             . '</pre>';
+        echo '<p class="description">' . esc_html(sprintf(
+            /* translators: %s: the suggested MCP server name */
+            __('The name %s comes from this site\'s address, so the same command from another site — test, staging, live — adds a second server instead of replacing this one. One Claude Code session can use them all; each tool is prefixed with its server\'s name.', 'sentinel'),
+            $serverName
+        )) . '</p>';
         echo '<p>' . esc_html__(
-            'or install the Sentinel plugin for Claude Code, which asks for the endpoint and the key when it is enabled:',
+            'Or, for a single site, install the Sentinel plugin for Claude Code, which asks for the endpoint and the key when it is enabled:',
             'sentinel'
         ) . '</p>';
         echo '<pre style="user-select:all;white-space:pre-wrap;background:#f6f7f7;padding:8px 12px;">'

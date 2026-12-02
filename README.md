@@ -239,6 +239,19 @@ part of the WordPress build.
 Claude Code asks for the endpoint and the key when the plugin is enabled (the
 key is stored as a secret). See [claude-plugin/README.md](claude-plugin/README.md).
 
+#### Several sites at once
+
+One Claude Code session can be connected to several Sentinels — the test
+bed, staging, the live site — each added as its own MCP server
+(`claude mcp add --scope user --transport http <name> <endpoint> --header …`).
+Every site offers the same tool names; Claude Code keeps them apart by
+prefixing each with its server's name. So that results are attributed to the
+right site, each server names its site (title and home URL, `SiteIdentity`)
+at the top of its instructions, in `serverInfo.title` and on `/mcp/health`,
+and **Sentinel → MCP** suggests a server name built from the site's address
+(`sentinel-aa-bristol-org-amber`), never a bare `sentinel` that a second
+site's command would overwrite.
+
 ### Settings
 
 Navigate to **Settings → Sentinel** to configure uninstall behaviour:

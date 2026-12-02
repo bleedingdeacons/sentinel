@@ -48,7 +48,12 @@ class Server
         '2025-03-26',
     ];
 
-    public function __construct(private ToolRegistry $tools)
+    /**
+     * @param SiteIdentity|null $site Which site this is, named in the
+     *                                instructions so a session connected to
+     *                                several Sentinels can tell them apart.
+     */
+    public function __construct(private ToolRegistry $tools, private ?SiteIdentity $site = null)
     {
     }
 
@@ -135,7 +140,9 @@ class Server
             ],
             'serverInfo' => [
                 'name' => 'sentinel',
-                'title' => 'Sentinel — log and journal MCP server',
+                'title' => $this->site === null || $this->site->name === ''
+                    ? 'Sentinel — log and journal MCP server'
+                    : 'Sentinel — ' . $this->site->name,
                 'version' => defined('SENTINEL_VERSION') ? (string) SENTINEL_VERSION : 'unknown',
             ],
             'instructions' => $this->instructions(),
@@ -151,7 +158,20 @@ class Server
      */
     private function instructions(): string
     {
+        $lines = [];
+
+        if ($this->site !== null) {
+            // First, so it frames everything after it. A session may be
+            // connected to several Sentinels with identical tool names.
+            $lines[] = sprintf(
+                'This server is the Sentinel on %s. Everything its tools return comes from that site alone; if other Sentinel servers are connected, they are other sites — say which site a result came from.',
+                $this->site->describe()
+            );
+            $lines[] = '';
+        }
+
         $lines = [
+            ...$lines,
             'This server reads one WordPress site\'s Sentinel log and journal. Sentinel is the shared logger for the Bleeding Deacons plugin suite (Unity, Trusted, Scrutiny, Amber, Monitor and others); each plugin logs on its own channel, usually its own name.',
             '',
             'The log is diagnostic: PSR-3 levels (emergency, alert, critical, error, warning, notice, info, debug), pruned to a row cap, so old entries disappear. The journal is a durable record of JSON entries that plugins write on purpose, never pruned.',

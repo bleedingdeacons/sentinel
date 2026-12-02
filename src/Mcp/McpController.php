@@ -54,7 +54,8 @@ class McpController
     public function __construct(
         private Server $server,
         private SingleKey $key,
-        private ToolRegistry $tools
+        private ToolRegistry $tools,
+        private ?SiteIdentity $site = null
     ) {
         $this->permission = new OncePerRequest(fn (WP_REST_Request $request): bool|WP_Error => $this->judge($request));
     }
@@ -241,6 +242,7 @@ class McpController
             'server' => 'sentinel',
             'version' => defined('SENTINEL_VERSION') ? (string) SENTINEL_VERSION : 'unknown',
             'protocolVersion' => Server::PROTOCOL_VERSION,
+            'site' => $this->site?->toArray(),
             'tools' => array_keys($this->tools->all()),
         ], 200);
     }
