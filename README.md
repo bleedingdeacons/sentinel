@@ -226,8 +226,9 @@ The page also shows when each key was last used.
 
 The single key of 3.11 and earlier moves into the list on first use as
 "Original key", with a period matching its old lifetime (three months unless
-changed) counted from then; a key the old lifetime had already expired comes
-across disabled. (3.11.0's **Key lifetime** setting is gone.)
+changed) counted from then. A key the old lifetime had already expired on a
+site running 3.11, which enforced it, comes across disabled; on a site that never
+enforced a lifetime, a key of any age keeps working. (3.11.0's **Key lifetime** setting is gone.)
 
 The key code is the suite's **Warden** library (`bleedingdeacons/warden`,
 bundled in `vendor/` like Guardian): `McpSettings` implements Warden's

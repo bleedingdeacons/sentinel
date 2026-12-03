@@ -462,6 +462,18 @@ describe('settings', function () {
         expect(McpModule::keys(new McpSettings())->all()[0]->status(time()))->toBe(KeyRecord::STATUS_DISABLED);
     });
 
+    // Live ran 3.10, which never expired keys: an old key there must keep
+    // working. Only a row 3.11 saved carries key_lifetime_months.
+    it('keeps an old key enabled when the site never enforced a lifetime', function () {
+        storeLegacyMcpKey('snt_' . str_repeat('ef', 32), '2026-01-01 00:00:00');
+        unset(WpState::$options[McpSettings::OPTION_KEY]['key_lifetime_months']);
+
+        $record = McpModule::keys(new McpSettings())->all()[0];
+
+        expect($record->isActive(time()))->toBeTrue()
+            ->and($record->autoDisableAfter)->toBe(90 * DAY_IN_SECONDS);
+    });
+
     // The journal-writes switch was removed in 3.10. A row saved before then
     // still carries it; the next save drops it with anything else unknown.
     it('ignores keys it does not know when saving, the old journal switch included', function () {
