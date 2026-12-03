@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Sentinel\Tests\Unit\Mcp;
 
 use BleedingDeacons\WpMocks\WpState;
+use Brain\Monkey\Functions;
 use Sentinel\Mcp\JsonRpc;
 use Sentinel\Mcp\McpController;
 use Sentinel\Mcp\McpModule;
 use Sentinel\Mcp\McpSettings;
 use Sentinel\Mcp\Server;
 use Sentinel\Mcp\ToolRegistry;
+use Warden\FailureThrottle;
 use Warden\KeyFormat;
 use Warden\SingleKey\SingleKey;
 use Warden\SingleKey\SingleKeyStorage;
@@ -206,6 +208,136 @@ describe('no-store', function () {
         $this->controller->registerRoutes();
 
         expect(has_filter('rest_post_dispatch', [$this->controller, 'noStore']))->not->toBeFalse();
+    });
+});
+
+describe('HTTPS', function () {
+    afterEach(function () {
+        WpState::$isSsl = true;
+    });
+
+    it('refuses a request that is not HTTPS with 403, before checking the key', function () {
+        $key = $this->keys->generate();
+        WpState::$isSsl = false;
+
+        $result = $this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer ' . $key]));
+
+        expect($result)->toBeInstanceOf(WP_Error::class)
+            ->and($result->get_error_code())->toBe('sentinel_mcp_https_required')
+            ->and($result->get_error_data()['status'])->toBe(403)
+            ->and($result->get_error_message())->toContain('generate a new one');
+    });
+
+    it('counts a plain-HTTP request as a failure', function () {
+        WpState::$isSsl = false;
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+        $throttle = new FailureThrottle(McpController::THROTTLE_NAME);
+        $controller = new McpController(new Server($this->tools), $this->keys, $this->tools, null, $throttle);
+
+        $controller->authenticate(mcpRequest());
+
+        expect($throttle->failures('203.0.113.7'))->toBe(1);
+        unset($_SERVER['REMOTE_ADDR']);
+    });
+
+    it('refuses plain HTTP on a production site', function () {
+        Functions\when('wp_get_environment_type')->justReturn('production');
+        WpState::$isSsl = false;
+
+        expect(McpController::acceptsTransport())->toBeFalse();
+    });
+
+    it('accepts plain HTTP on a local site', function () {
+        Functions\when('wp_get_environment_type')->justReturn('local');
+        $key = $this->keys->generate();
+        WpState::$isSsl = false;
+
+        expect(McpController::acceptsTransport())->toBeTrue()
+            ->and($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+});
+
+describe('failure throttle', function () {
+    beforeEach(function () {
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.7';
+        $this->throttle = new FailureThrottle(McpController::THROTTLE_NAME, 2);
+        $this->throttled = new McpController(new Server($this->tools), $this->keys, $this->tools, null, $this->throttle);
+    });
+
+    afterEach(function () {
+        unset($_SERVER['REMOTE_ADDR']);
+    });
+
+    it('builds a throttle of its own when none is given', function () {
+        $this->controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+
+        expect((new FailureThrottle(McpController::THROTTLE_NAME))->failures('203.0.113.7'))->toBe(1);
+    });
+
+    it('counts each refused request once, however often WordPress asks', function () {
+        $request = mcpRequest('', ['X-API-Key' => WRONG_KEY]);
+        $this->throttled->authenticate($request);
+        $this->throttled->authenticate($request);
+
+        expect($this->throttle->failures('203.0.113.7'))->toBe(1);
+    });
+
+    it('refuses an address with 429 once its budget is spent, without verifying', function () {
+        $this->throttled->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+        $this->throttled->authenticate(mcpRequest());
+
+        // A working key is refused too: the point is not to spend the
+        // Argon2id verify at all.
+        $key = $this->keys->generate();
+        $result = $this->throttled->authenticate(mcpRequest('', ['X-API-Key' => $key]));
+
+        expect($result)->toBeInstanceOf(WP_Error::class)
+            ->and($result->get_error_code())->toBe('sentinel_mcp_too_many_attempts')
+            ->and($result->get_error_data()['status'])->toBe(429)
+            ->and($this->throttle->failures('203.0.113.7'))->toBe(2);
+    });
+
+    it('does not verify a key from a blocked address', function () {
+        $storage = new CountingKeyStorage();
+        $controller = new McpController(new Server($this->tools), new SingleKey($storage, new KeyFormat('snt_')), $this->tools, null, $this->throttle);
+
+        $controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+        $controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+        $controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+
+        expect($storage->reads)->toBe(2);
+    });
+
+    it('leaves other addresses alone', function () {
+        $key = $this->keys->generate();
+        $this->throttled->authenticate(mcpRequest());
+        $this->throttled->authenticate(mcpRequest());
+
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.8';
+
+        expect($this->throttled->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+
+    it('does not count a request that succeeds', function () {
+        $key = $this->keys->generate();
+        $this->throttled->authenticate(mcpRequest('', ['X-API-Key' => $key]));
+
+        expect($this->throttle->failures('203.0.113.7'))->toBe(0);
+    });
+
+    it('adds Retry-After to its own 429s only', function () {
+        $refused = new WP_REST_Response(null, 429);
+        $this->throttled->retryAfter($refused, null, mcpRequest());
+
+        $other = new WP_REST_Response(null, 429);
+        $this->throttled->retryAfter($other, null, mcpRequest('', [], '/other/v1/thing'));
+
+        $unauthorised = new WP_REST_Response(null, 401);
+        $this->throttled->retryAfter($unauthorised, null, mcpRequest());
+
+        expect((int) ($refused->get_headers()['Retry-After'] ?? 0))->toBeGreaterThan(0)->toBeLessThanOrEqual(FailureThrottle::DEFAULT_WINDOW_SECONDS)
+            ->and($other->get_headers())->not->toHaveKey('Retry-After')
+            ->and($unauthorised->get_headers())->not->toHaveKey('Retry-After');
     });
 });
 
