@@ -19,6 +19,7 @@ use Sentinel\Mcp\Tools\LogGetTool;
 use Sentinel\Mcp\Tools\LogQueryTool;
 use Sentinel\Mcp\Tools\LogSummaryTool;
 use Warden\KeyFormat;
+use Warden\SingleKey\KeyLifetime;
 use Warden\SingleKey\SingleKey;
 
 /**
@@ -62,7 +63,21 @@ final class McpModule
 
         $site = SiteIdentity::current();
 
-        (new McpController(new Server($tools, $site), self::key($settings), $tools, $site))->registerRoutes();
+        (new McpController(new Server($tools, $site), self::key($settings), $tools, $site, null, self::keyLifetime($settings)))->registerRoutes();
+    }
+
+    /**
+     * How long the key lives, from the setting on Sentinel → MCP; null when
+     * the loaded Warden predates KeyLifetime (1.2), in which case keys do not
+     * expire.
+     */
+    public static function keyLifetime(McpSettings $settings): ?KeyLifetime
+    {
+        if (!class_exists(KeyLifetime::class)) {
+            return null;
+        }
+
+        return new KeyLifetime($settings->keyLifetimeMonths());
     }
 
     /**

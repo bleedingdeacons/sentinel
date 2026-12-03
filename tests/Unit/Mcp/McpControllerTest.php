@@ -14,6 +14,7 @@ use Sentinel\Mcp\Server;
 use Sentinel\Mcp\ToolRegistry;
 use Warden\FailureThrottle;
 use Warden\KeyFormat;
+use Warden\SingleKey\KeyLifetime;
 use Warden\SingleKey\SingleKey;
 use Warden\SingleKey\SingleKeyStorage;
 use WP_Error;
@@ -341,6 +342,64 @@ describe('failure throttle', function () {
     });
 });
 
+// A key lives three months unless the lifetime is changed on Sentinel → MCP.
+describe('key lifetime', function () {
+    beforeEach(function () {
+        $this->lifetimeAt = fn (int $offsetSeconds, int $months = 3): McpController => new McpController(
+            new Server($this->tools),
+            $this->keys,
+            $this->tools,
+            null,
+            null,
+            new KeyLifetime($months, static fn (): int => time() + $offsetSeconds)
+        );
+    });
+
+    it('accepts a key inside its lifetime', function () {
+        $key = $this->keys->generate();
+
+        expect(($this->lifetimeAt)(80 * DAY_IN_SECONDS)->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+
+    it('refuses an expired key with 401 and tells its holder why', function () {
+        $key = $this->keys->generate();
+
+        $result = ($this->lifetimeAt)(100 * DAY_IN_SECONDS)->authenticate(mcpRequest('', ['X-API-Key' => $key]));
+
+        expect($result)->toBeInstanceOf(WP_Error::class)
+            ->and($result->get_error_code())->toBe('sentinel_mcp_key_expired')
+            ->and($result->get_error_data())->toBe(['status' => 401])
+            ->and($result->get_error_message())->toContain('expired on');
+    });
+
+    // Only someone holding the key learns it expired; a wrong key reads as
+    // any other wrong key.
+    it('gives a wrong key the ordinary refusal even after expiry', function () {
+        $this->keys->generate();
+
+        $result = ($this->lifetimeAt)(100 * DAY_IN_SECONDS)->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+
+        expect($result->get_error_code())->toBe('sentinel_mcp_unauthorized');
+    });
+
+    it('lets a longer lifetime revive an expired key', function () {
+        $key = $this->keys->generate();
+
+        expect(($this->lifetimeAt)(100 * DAY_IN_SECONDS, 6)->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue()
+            ->and(($this->lifetimeAt)(5000 * DAY_IN_SECONDS, 0)->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+
+    it('builds the lifetime from the setting', function () {
+        expect(McpModule::keyLifetime($this->settings)?->months)->toBe(3);
+
+        $this->settings->save(['key_lifetime_months' => 12]);
+        expect(McpModule::keyLifetime($this->settings)?->months)->toBe(12);
+
+        $this->settings->save(['key_lifetime_months' => 0]);
+        expect(McpModule::keyLifetime($this->settings)?->expires())->toBeFalse();
+    });
+});
+
 describe('settings', function () {
     it('keeps the plain key out of the option row', function () {
         $key = $this->keys->generate();
@@ -352,10 +411,23 @@ describe('settings', function () {
             ->and($key)->toStartWith('snt_');
     });
 
-    it('defaults to no key', function () {
+    it('defaults to no key and a three-month lifetime', function () {
         expect($this->keys->isIssued())->toBeFalse()
-            ->and($this->settings->keyHash())->toBe('');
+            ->and($this->settings->keyHash())->toBe('')
+            ->and($this->settings->keyLifetimeMonths())->toBe(3);
     });
+
+    it('reads anything but an offered lifetime as the default', function (mixed $value, int $months) {
+        expect(McpSettings::lifetimeChoice($value))->toBe($months);
+    })->with([
+        'one month' => ['1', 1],
+        'a year' => [12, 12],
+        'never' => ['0', 0],
+        'not offered' => ['7', 3],
+        'negative' => ['-1', 3],
+        'junk' => ['forever', 3],
+        'missing' => [null, 3],
+    ]);
 
     it('keeps the key in the same three fields as before Warden', function () {
         $this->keys->generate();

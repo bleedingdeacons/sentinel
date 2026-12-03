@@ -24,7 +24,7 @@ it('registers the page and the key handlers, under the names used before Warden'
 
     expect(has_action('admin_post_sentinel_mcp_generate_key'))->not->toBeFalse()
         ->and(has_action('admin_post_sentinel_mcp_revoke_key'))->not->toBeFalse()
-        ->and(has_action('admin_post_sentinel_mcp_save_settings'))->toBeFalse();
+        ->and(has_action('admin_post_' . McpPage::SAVE_ACTION))->not->toBeFalse();
 
     McpPage::registerPage();
 });
@@ -69,6 +69,43 @@ it('revokes the key', function () {
     expect(McpModule::key(new McpSettings())->isIssued())->toBeFalse();
 });
 
+it('says when the key expires, three months after it was generated', function () {
+    McpPage::keySection()->handleGenerate();
+
+    $expires = gmdate('Y-m-d', strtotime('+3 months'));
+
+    expect($this->capture(fn () => McpPage::renderPage()))->toContain('This key expires on ' . $expires)
+        ->toContain('3 months (default)');
+});
+
+it('says an expired key has expired', function () {
+    McpPage::keySection()->handleGenerate();
+    (new McpSettings())->save(['api_key_created_at' => '2026-01-01 00:00:00']);
+
+    expect($this->capture(fn () => McpPage::renderPage()))->toContain('This key expired on 2026-04-01 00:00:00 UTC');
+});
+
+it('says a key does not expire when the lifetime is never', function () {
+    McpPage::keySection()->handleGenerate();
+    (new McpSettings())->save(['key_lifetime_months' => 0]);
+
+    expect($this->capture(fn () => McpPage::renderPage()))->toContain('This key does not expire.');
+});
+
+it('saves the lifetime, and only a lifetime it offers', function () {
+    $_POST = ['key_lifetime_months' => '12'];
+    McpPage::handleSave();
+    expect((new McpSettings())->keyLifetimeMonths())->toBe(12);
+
+    $_POST = ['key_lifetime_months' => '0'];
+    McpPage::handleSave();
+    expect((new McpSettings())->keyLifetimeMonths())->toBe(0);
+
+    $_POST = ['key_lifetime_months' => '999'];
+    McpPage::handleSave();
+    expect((new McpSettings())->keyLifetimeMonths())->toBe(3);
+});
+
 it('says the server can add journal entries, with no switch to turn it off', function () {
     $html = $this->capture(fn () => McpPage::renderPage());
 
@@ -89,5 +126,6 @@ it('refuses the handlers without the capability', function (string $handler) {
     match ($handler) {
         'generate' => McpPage::keySection()->handleGenerate(),
         'revoke' => McpPage::keySection()->handleRevoke(),
+        'save' => McpPage::handleSave(),
     };
-})->with(['generate', 'revoke'])->throws(WpDieException::class);
+})->with(['generate', 'revoke', 'save'])->throws(WpDieException::class);

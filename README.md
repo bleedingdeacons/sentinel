@@ -212,6 +212,14 @@ without its key being verified — every key-shaped guess otherwise costs a
 ("MCP client blocked after repeated failures"); the refusals after it are not,
 so a flood cannot push real entries out of the capped log.
 
+**Keys expire** (from 3.11.0, with Warden 1.2's `KeyLifetime`): a key works
+for three months after it is generated, then every request with it gets 401
+`sentinel_mcp_key_expired`, which tells the key's holder to generate a new one.
+**Key lifetime** on Sentinel → MCP overrides this: 1, 3, 6 or 12 months, or
+never expires. It counts from when the key was generated and applies to the key
+already issued, so lengthening it revives an expired key without changing it.
+The page shows when the current key expires.
+
 The key code is the suite's **Warden** library (`bleedingdeacons/warden`,
 bundled in `vendor/` like Guardian): `McpSettings` implements Warden's
 `SingleKeyStorage`, the key panel is its `SingleKeyAdminSection`, and every

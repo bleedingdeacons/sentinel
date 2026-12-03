@@ -18,18 +18,19 @@ use Warden\FailureThrottle;
 use Warden\SingleKey\SingleKeyAdminSection;
 
 /**
- * Sentinel → MCP: the MCP server's key.
+ * Sentinel → MCP: the MCP server's key and how long it lives.
  *
  * What an administrator needs to connect a client: the endpoint URL, a key,
- * and the command that registers both with Claude Code. There are no
- * switches: a client with the key can read the log and the journal and add
- * journal entries on the "mcp" channel.
+ * and the command that registers both with Claude Code. A client with the
+ * key can read the log and the journal and add journal entries on the "mcp"
+ * channel. The one setting is the key's lifetime: three months by default,
+ * overridable here, down to a month or up to never expiring.
  *
  * The key panel is Warden's {@see SingleKeyAdminSection}: Generate,
  * Regenerate and Revoke post to admin-post.php under the action names this
- * page used before Warden, and the new key is shown once. Handlers stop
- * short of exit; the hooks add it, so the handlers can be tested by calling
- * them.
+ * page used before Warden, and the new key is shown once. The lifetime is
+ * this page's own form, handled the same way. Handlers stop short of exit;
+ * the hooks add it, so the handlers can be tested by calling them.
  */
 class McpPage
 {
@@ -39,11 +40,18 @@ class McpPage
     /** Prefixes the key panel's actions and its show-once transient. */
     public const KEY_ACTION_PREFIX = 'sentinel_mcp';
 
+    public const SAVE_ACTION = 'sentinel_mcp_save_settings';
+
     public static function init(): void
     {
         add_action('admin_menu', [self::class, 'registerPage']);
 
         self::keySection()->register();
+
+        add_action('admin_post_' . self::SAVE_ACTION, function (): void {
+            self::handleSave();
+            exit;
+        });
     }
 
     /**
@@ -119,6 +127,7 @@ class McpPage
 
         echo '<h2>' . esc_html__('API key', 'sentinel') . '</h2>';
         $keySection->render($newKey);
+        self::renderLifetime();
 
         $serverName = SiteIdentity::current()->mcpServerName();
 
@@ -152,6 +161,99 @@ class McpPage
         ) . '</p>';
 
         echo '</div>';
+    }
+
+    /**
+     * When the key expires, and the form that changes how long keys live.
+     */
+    private static function renderLifetime(): void
+    {
+        $settings = new McpSettings();
+        $key = McpModule::key($settings);
+        $lifetime = McpModule::keyLifetime($settings);
+
+        if ($lifetime === null) {
+            echo '<p class="description">' . esc_html__(
+                'An older copy of the Warden library is loaded on this site, so keys do not expire. Update the other suite plugins (Integrity, Promises) to enforce the key lifetime.',
+                'sentinel'
+            ) . '</p>';
+        } elseif ($key->isIssued()) {
+            $createdAt = $key->createdAt();
+
+            if (!$lifetime->expires()) {
+                echo '<p>' . esc_html__('This key does not expire.', 'sentinel') . '</p>';
+            } elseif ($lifetime->hasExpired($createdAt)) {
+                echo '<div class="notice notice-error inline"><p>' . esc_html(sprintf(
+                    /* translators: %s: when the key expired (UTC) */
+                    __('This key expired on %s UTC. Every request is refused until you generate a new key or lengthen the lifetime below.', 'sentinel'),
+                    $lifetime->expiresAt($createdAt)
+                )) . '</p></div>';
+            } else {
+                echo '<p>' . esc_html(sprintf(
+                    /* translators: %s: when the key expires (UTC) */
+                    __('This key expires on %s UTC. Generate a new one before then.', 'sentinel'),
+                    $lifetime->expiresAt($createdAt)
+                )) . '</p>';
+            }
+        }
+
+        $current = $settings->keyLifetimeMonths();
+
+        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        wp_nonce_field(self::SAVE_ACTION);
+        echo '<input type="hidden" name="action" value="' . esc_attr(self::SAVE_ACTION) . '" />';
+        echo '<table class="form-table" role="presentation"><tbody>';
+        echo '<tr><th scope="row"><label for="sentinel-mcp-key-lifetime">' . esc_html__('Key lifetime', 'sentinel') . '</label></th><td>';
+        echo '<select id="sentinel-mcp-key-lifetime" name="key_lifetime_months">';
+        foreach (McpSettings::KEY_LIFETIME_CHOICES as $months) {
+            echo '<option value="' . esc_attr((string) $months) . '"' . selected($current, $months, false) . '>'
+                . esc_html(self::lifetimeLabel($months)) . '</option>';
+        }
+        echo '</select><p class="description">' . esc_html__(
+            'How long a key works after it is generated. Three months unless changed. The change applies to the key already issued too: lengthening it revives an expired key, shortening it may expire the key at once.',
+            'sentinel'
+        ) . '</p></td></tr>';
+        echo '</tbody></table>';
+        submit_button(__('Save lifetime', 'sentinel'), 'secondary');
+        echo '</form>';
+    }
+
+    private static function lifetimeLabel(int $months): string
+    {
+        if ($months === 0) {
+            return __('Never expires', 'sentinel');
+        }
+
+        $label = sprintf(
+            /* translators: %d: number of months */
+            _n('%d month', '%d months', $months, 'sentinel'),
+            $months
+        );
+
+        return $months === McpSettings::DEFAULT_KEY_LIFETIME_MONTHS
+            ? sprintf(
+                /* translators: %s: e.g. "3 months" */
+                __('%s (default)', 'sentinel'),
+                $label
+            )
+            : $label;
+    }
+
+    public static function handleSave(): void
+    {
+        if (!current_user_can(self::CAPABILITY)) {
+            wp_die(esc_html__('You do not have permission to manage the Sentinel MCP server.', 'sentinel'));
+        }
+
+        check_admin_referer(self::SAVE_ACTION);
+
+        $posted = isset($_POST['key_lifetime_months']) ? sanitize_text_field(wp_unslash((string) $_POST['key_lifetime_months'])) : '';
+
+        (new McpSettings())->save([
+            'key_lifetime_months' => McpSettings::lifetimeChoice($posted),
+        ]);
+
+        wp_safe_redirect(self::pageUrl());
     }
 
     private static function pageUrl(): string
