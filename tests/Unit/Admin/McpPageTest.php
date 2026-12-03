@@ -11,20 +11,33 @@ use Sentinel\Mcp\McpModule;
 use Sentinel\Mcp\McpSettings;
 
 /*
- * Sentinel → MCP: Warden's key panel, the key shown once, and what the
+ * Sentinel → MCP: Warden's keys panel, a new key shown once, and what the
  * server can do.
  */
+
+beforeEach(function () {
+    \Brain\Monkey\Functions\when('submit_button')->alias(function (string $text = ''): void {
+        echo '<button>' . $text . '</button>';
+    });
+});
 
 afterEach(function () {
     $_POST = [];
 });
 
-it('registers the page and the key handlers, under the names used before Warden', function () {
+function addMcpKey(string $label = 'Laptop', int $seconds = 30 * DAY_IN_SECONDS): void
+{
+    $_POST = ['label' => $label, 'auto_disable_after' => (string) $seconds];
+    McpPage::keySection()->handleAdd();
+    $_POST = [];
+}
+
+it('registers the page and the key handlers', function () {
     McpPage::init();
 
-    expect(has_action('admin_post_sentinel_mcp_generate_key'))->not->toBeFalse()
-        ->and(has_action('admin_post_sentinel_mcp_revoke_key'))->not->toBeFalse()
-        ->and(has_action('admin_post_' . McpPage::SAVE_ACTION))->not->toBeFalse();
+    foreach (['add', 'enable', 'disable', 'revoke', 'auto_disable'] as $verb) {
+        expect(has_action('admin_post_sentinel_mcp_' . $verb . '_key'))->not->toBeFalse();
+    }
 
     McpPage::registerPage();
 });
@@ -35,18 +48,19 @@ it('refuses users without the capability', function () {
     McpPage::renderPage();
 })->throws(WpDieException::class);
 
-it('says there is no key until one is generated', function () {
+it('says there are no keys until one is added', function () {
     $html = $this->capture(fn () => McpPage::renderPage());
 
-    expect($html)->toContain('No key has been generated')
+    expect($html)->toContain('No keys have been added')
+        ->toContain('Add API key')
         ->toContain('https://example.test/wp-json/sentinel/v1/mcp')
         ->toContain('claude mcp add --scope user --transport http sentinel-example-test https://example.test/wp-json/sentinel/v1/mcp')
         ->toContain('Bearer &lt;your API key&gt;')
         ->toContain('/plugin install sentinel --marketplace bleedingdeacons/sentinel');
 });
 
-it('shows a generated key once, in the panel and in the Claude Code command', function () {
-    McpPage::keySection()->handleGenerate();
+it('shows a new key once, in the panel and in the Claude Code command', function () {
+    addMcpKey('Build server');
 
     $first = $this->capture(fn () => McpPage::renderPage());
     $second = $this->capture(fn () => McpPage::renderPage());
@@ -56,54 +70,39 @@ it('shows a generated key once, in the panel and in the Claude Code command', fu
 
     expect(array_unique($m[0]))->toHaveCount(1)
         ->and($first)->toContain('Bearer ' . $key)
-        ->and(McpModule::key(new McpSettings())->verify($key))->toBeTrue()
+        ->and(McpModule::keys(new McpSettings())->verify($key)?->label)->toBe('Build server')
         ->and($second)->not->toContain($key)
-        ->and($second)->toContain('Active key')
+        ->and($second)->toContain('Build server')
+        ->and($second)->toMatch('/(30 days|29 days 23 hours) left/')
         ->and(end(WpState::$redirects))->toEndWith('admin.php?page=' . McpPage::PAGE_SLUG);
 });
 
-it('revokes the key', function () {
-    McpPage::keySection()->handleGenerate();
+it('lists several keys, each with its own buttons', function () {
+    addMcpKey('Laptop');
+    addMcpKey('Desktop', HOUR_IN_SECONDS);
+
+    $html = $this->capture(fn () => McpPage::renderPage());
+
+    expect($html)->toContain('Laptop')
+        ->toContain('Desktop')
+        ->and(substr_count($html, 'name="action" value="sentinel_mcp_disable_key"'))->toBe(2)
+        ->and(substr_count($html, 'name="action" value="sentinel_mcp_revoke_key"'))->toBe(2);
+});
+
+it('disables, enables and revokes one key', function () {
+    addMcpKey('Laptop');
+    $id = McpModule::keys(new McpSettings())->all()[0]->id;
+
+    $_POST = ['key_id' => $id];
+    McpPage::keySection()->handleDisable();
+    expect(McpModule::keys(new McpSettings())->get($id)?->disabled)->toBeTrue()
+        ->and($this->capture(fn () => McpPage::renderPage()))->toContain('>Disabled<');
+
+    McpPage::keySection()->handleEnable();
+    expect(McpModule::keys(new McpSettings())->get($id)?->disabled)->toBeFalse();
+
     McpPage::keySection()->handleRevoke();
-
-    expect(McpModule::key(new McpSettings())->isIssued())->toBeFalse();
-});
-
-it('says when the key expires, three months after it was generated', function () {
-    McpPage::keySection()->handleGenerate();
-
-    $expires = gmdate('Y-m-d', strtotime('+3 months'));
-
-    expect($this->capture(fn () => McpPage::renderPage()))->toContain('This key expires on ' . $expires)
-        ->toContain('3 months (default)');
-});
-
-it('says an expired key has expired', function () {
-    McpPage::keySection()->handleGenerate();
-    (new McpSettings())->save(['api_key_created_at' => '2026-01-01 00:00:00']);
-
-    expect($this->capture(fn () => McpPage::renderPage()))->toContain('This key expired on 2026-04-01 00:00:00 UTC');
-});
-
-it('says a key does not expire when the lifetime is never', function () {
-    McpPage::keySection()->handleGenerate();
-    (new McpSettings())->save(['key_lifetime_months' => 0]);
-
-    expect($this->capture(fn () => McpPage::renderPage()))->toContain('This key does not expire.');
-});
-
-it('saves the lifetime, and only a lifetime it offers', function () {
-    $_POST = ['key_lifetime_months' => '12'];
-    McpPage::handleSave();
-    expect((new McpSettings())->keyLifetimeMonths())->toBe(12);
-
-    $_POST = ['key_lifetime_months' => '0'];
-    McpPage::handleSave();
-    expect((new McpSettings())->keyLifetimeMonths())->toBe(0);
-
-    $_POST = ['key_lifetime_months' => '999'];
-    McpPage::handleSave();
-    expect((new McpSettings())->keyLifetimeMonths())->toBe(3);
+    expect(McpModule::keys(new McpSettings())->isEmpty())->toBeTrue();
 });
 
 it('says the server can add journal entries, with no switch to turn it off', function () {
@@ -123,9 +122,5 @@ it('says requests must be HTTPS and how the throttle behaves', function () {
 it('refuses the handlers without the capability', function (string $handler) {
     $this->denyCapability();
 
-    match ($handler) {
-        'generate' => McpPage::keySection()->handleGenerate(),
-        'revoke' => McpPage::keySection()->handleRevoke(),
-        'save' => McpPage::handleSave(),
-    };
-})->with(['generate', 'revoke', 'save'])->throws(WpDieException::class);
+    McpPage::keySection()->{$handler}();
+})->with(['handleAdd', 'handleEnable', 'handleDisable', 'handleRevoke', 'handleAutoDisable'])->throws(WpDieException::class);

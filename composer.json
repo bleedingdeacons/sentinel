@@ -30,7 +30,7 @@
         "ext-mbstring": "*",
         "ext-openssl": "*",
         "bleedingdeacons/guardian": "^1.0",
-        "bleedingdeacons/warden": "^1.2"
+        "bleedingdeacons/warden": "^1.3"
     },
     "require-dev": {
         "bleedingdeacons/wp-mocks": "^3.0",

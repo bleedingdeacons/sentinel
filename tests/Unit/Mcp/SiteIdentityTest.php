@@ -71,7 +71,7 @@ describe('the server names its site', function () {
     it('reports its site on health', function () {
         $tools = new ToolRegistry();
         $site = new SiteIdentity('AA Bristol', 'https://aa-bristol.org/amber/');
-        $controller = new McpController(new Server($tools, $site), McpModule::key(new McpSettings()), $tools, $site);
+        $controller = new McpController(new Server($tools, $site), McpModule::keys(new McpSettings()), $tools, $site);
 
         expect($controller->health()->get_data()['site'])->toBe(['name' => 'AA Bristol', 'url' => 'https://aa-bristol.org/amber/']);
     });

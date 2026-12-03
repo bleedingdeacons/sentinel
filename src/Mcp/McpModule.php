@@ -19,8 +19,7 @@ use Sentinel\Mcp\Tools\LogGetTool;
 use Sentinel\Mcp\Tools\LogQueryTool;
 use Sentinel\Mcp\Tools\LogSummaryTool;
 use Warden\KeyFormat;
-use Warden\SingleKey\KeyLifetime;
-use Warden\SingleKey\SingleKey;
+use Warden\KeySet\KeySet;
 
 /**
  * The MCP server's boot: an MCP endpoint over the shared log and the journal,
@@ -63,32 +62,23 @@ final class McpModule
 
         $site = SiteIdentity::current();
 
-        (new McpController(new Server($tools, $site), self::key($settings), $tools, $site, null, self::keyLifetime($settings)))->registerRoutes();
+        (new McpController(new Server($tools, $site), self::keys($settings), $tools, $site))->registerRoutes();
     }
 
     /**
-     * How long the key lives, from the setting on Sentinel → MCP; null when
-     * the loaded Warden predates KeyLifetime (1.2), in which case keys do not
-     * expire.
-     */
-    public static function keyLifetime(McpSettings $settings): ?KeyLifetime
-    {
-        if (!class_exists(KeyLifetime::class)) {
-            return null;
-        }
-
-        return new KeyLifetime($settings->keyLifetimeMonths());
-    }
-
-    /**
-     * The server's one API key, kept in the settings row.
+     * The server's API keys, kept in the settings row: each with a label, its
+     * own auto-disable timer and an on/off switch.
      *
-     * "snt_" and 12 characters on screen are the shape Sentinel issued before
-     * Warden, so a key generated then still verifies.
+     * "snt_" and 12 characters on screen are the shape Sentinel has always
+     * issued, so a key from before 3.12, moved into the list by
+     * {@see McpSettings::migrateLegacyKey()}, still verifies.
      */
-    public static function key(McpSettings $settings): SingleKey
+    public static function keys(McpSettings $settings): KeySet
     {
-        return new SingleKey($settings, new KeyFormat(self::KEY_PREFIX));
+        $keys = new KeySet($settings, new KeyFormat(self::KEY_PREFIX));
+        $settings->migrateLegacyKey($keys);
+
+        return $keys;
     }
 
     /**

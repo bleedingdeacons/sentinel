@@ -14,9 +14,9 @@ use Sentinel\Mcp\Server;
 use Sentinel\Mcp\ToolRegistry;
 use Warden\FailureThrottle;
 use Warden\KeyFormat;
-use Warden\SingleKey\KeyLifetime;
-use Warden\SingleKey\SingleKey;
-use Warden\SingleKey\SingleKeyStorage;
+use Warden\KeySet\KeyRecord;
+use Warden\KeySet\KeySet;
+use Warden\KeySet\KeySetStorage;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -24,14 +24,15 @@ use WP_REST_Response;
 /*
  * The transport: authentication, body handling and the routes.
  *
- * One real key is generated per test. Argon2id is slow on purpose, so the
+ * One real key is issued per test. Argon2id is slow on purpose, so the
  * suite pays for it here rather than faking the hash and testing nothing.
  */
 
 beforeEach(function () {
     WpState::$restRoutes = [];
     $this->settings = new McpSettings();
-    $this->keys = McpModule::key($this->settings);
+    $this->keys = McpModule::keys($this->settings);
+    $this->issue = fn (int $seconds = 0, string $label = 'Test'): string => $this->keys->issue($label, $seconds)[0];
     $this->tools = new ToolRegistry();
     $this->controller = new McpController(new Server($this->tools), $this->keys, $this->tools);
 });
@@ -58,19 +59,19 @@ describe('routes', function () {
 
 describe('authenticate', function () {
     it('accepts the key as a bearer token', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
 
         expect($this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer ' . $key])))->toBeTrue();
     });
 
     it('accepts the key in X-API-Key', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
 
         expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
     });
 
     it('rejects a wrong key with 401', function () {
-        $this->keys->generate();
+        ($this->issue)();
 
         $result = $this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer ' . WRONG_KEY]));
 
@@ -85,10 +86,10 @@ describe('authenticate', function () {
 
     it('verifies a key once per request however often WordPress asks', function () {
         // Dispatch plus rest_send_allow_header() asking for POST and GET.
-        // SingleKey reads the stored hash once per verify of a key-shaped
+        // KeySet reads the stored records once per verify of a key-shaped
         // string, so the storage's read count is the verify count.
         $storage = new CountingKeyStorage();
-        $controller = new McpController(new Server($this->tools), new SingleKey($storage, new KeyFormat('snt_')), $this->tools);
+        $controller = new McpController(new Server($this->tools), new KeySet($storage, new KeyFormat('snt_')), $this->tools);
 
         $request = mcpRequest('', ['Authorization' => 'Bearer ' . WRONG_KEY]);
         $results = [$controller->authenticate($request), $controller->authenticate($request), $controller->authenticate($request)];
@@ -98,27 +99,25 @@ describe('authenticate', function () {
     });
 
     it('checks a different request afresh', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
 
         expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY])))->toBeInstanceOf(WP_Error::class)
             ->and($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
     });
 
-    it('still accepts a key issued before Warden', function () {
-        // What Sentinel's own ApiKeyManager stored: same format, same hash.
+    it('still accepts the single key stored before 3.12', function () {
+        // What Sentinel stored before the key list: same format, same hash.
         $legacy = 'snt_' . str_repeat('ab', 32);
-        $this->settings->save([
-            'api_key_hash' => password_hash($legacy, PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1]),
-            'api_key_prefix' => substr($legacy, 0, 12),
-            'api_key_created_at' => '2026-12-01 00:00:00',
-        ]);
+        storeLegacyMcpKey($legacy, gmdate('Y-m-d H:i:s'));
 
-        expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $legacy])))->toBeTrue();
+        $controller = new McpController(new Server($this->tools), McpModule::keys(new McpSettings()), $this->tools);
+
+        expect($controller->authenticate(mcpRequest('', ['X-API-Key' => $legacy])))->toBeTrue();
     });
 
     it('rejects a key that has been revoked', function () {
-        $key = $this->keys->generate();
-        $this->keys->revoke();
+        [$key, $record] = $this->keys->issue('Test', 0);
+        $this->keys->revoke($record->id);
 
         expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeInstanceOf(WP_Error::class);
     });
@@ -218,7 +217,7 @@ describe('HTTPS', function () {
     });
 
     it('refuses a request that is not HTTPS with 403, before checking the key', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
         WpState::$isSsl = false;
 
         $result = $this->controller->authenticate(mcpRequest('', ['Authorization' => 'Bearer ' . $key]));
@@ -250,7 +249,7 @@ describe('HTTPS', function () {
 
     it('accepts plain HTTP on a local site', function () {
         Functions\when('wp_get_environment_type')->justReturn('local');
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
         WpState::$isSsl = false;
 
         expect(McpController::acceptsTransport())->toBeTrue()
@@ -289,7 +288,7 @@ describe('failure throttle', function () {
 
         // A working key is refused too: the point is not to spend the
         // Argon2id verify at all.
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
         $result = $this->throttled->authenticate(mcpRequest('', ['X-API-Key' => $key]));
 
         expect($result)->toBeInstanceOf(WP_Error::class)
@@ -300,7 +299,7 @@ describe('failure throttle', function () {
 
     it('does not verify a key from a blocked address', function () {
         $storage = new CountingKeyStorage();
-        $controller = new McpController(new Server($this->tools), new SingleKey($storage, new KeyFormat('snt_')), $this->tools, null, $this->throttle);
+        $controller = new McpController(new Server($this->tools), new KeySet($storage, new KeyFormat('snt_')), $this->tools, null, $this->throttle);
 
         $controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
         $controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
@@ -310,7 +309,7 @@ describe('failure throttle', function () {
     });
 
     it('leaves other addresses alone', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
         $this->throttled->authenticate(mcpRequest());
         $this->throttled->authenticate(mcpRequest());
 
@@ -320,7 +319,7 @@ describe('failure throttle', function () {
     });
 
     it('does not count a request that succeeds', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
         $this->throttled->authenticate(mcpRequest('', ['X-API-Key' => $key]));
 
         expect($this->throttle->failures('203.0.113.7'))->toBe(0);
@@ -342,151 +341,179 @@ describe('failure throttle', function () {
     });
 });
 
-// A key lives three months unless the lifetime is changed on Sentinel → MCP.
-describe('key lifetime', function () {
+// Each key has its own switch and its own auto-disable timer.
+describe('per-key switches', function () {
     beforeEach(function () {
-        $this->lifetimeAt = fn (int $offsetSeconds, int $months = 3): McpController => new McpController(
-            new Server($this->tools),
-            $this->keys,
-            $this->tools,
-            null,
-            null,
-            new KeyLifetime($months, static fn (): int => time() + $offsetSeconds)
-        );
+        $this->now = time();
+        $this->clocked = new KeySet($this->settings, new KeyFormat('snt_'), clock: fn (): int => $this->now);
+        $this->clockedController = new McpController(new Server($this->tools), $this->clocked, $this->tools);
     });
 
-    it('accepts a key inside its lifetime', function () {
-        $key = $this->keys->generate();
+    it('accepts any enabled key, each on its own', function () {
+        $laptop = ($this->issue)(0, 'Laptop');
+        $desktop = ($this->issue)(0, 'Desktop');
 
-        expect(($this->lifetimeAt)(80 * DAY_IN_SECONDS)->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+        expect($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $laptop])))->toBeTrue()
+            ->and($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $desktop])))->toBeTrue();
     });
 
-    it('refuses an expired key with 401 and tells its holder why', function () {
-        $key = $this->keys->generate();
+    it('refuses a disabled key with 401 and says so, leaving the others working', function () {
+        [$laptop, $record] = $this->keys->issue('Laptop', 0);
+        $desktop = ($this->issue)(0, 'Desktop');
+        $this->keys->disable($record->id);
 
-        $result = ($this->lifetimeAt)(100 * DAY_IN_SECONDS)->authenticate(mcpRequest('', ['X-API-Key' => $key]));
+        $result = $this->controller->authenticate(mcpRequest('', ['X-API-Key' => $laptop]));
 
         expect($result)->toBeInstanceOf(WP_Error::class)
-            ->and($result->get_error_code())->toBe('sentinel_mcp_key_expired')
+            ->and($result->get_error_code())->toBe('sentinel_mcp_key_disabled')
             ->and($result->get_error_data())->toBe(['status' => 401])
-            ->and($result->get_error_message())->toContain('expired on');
+            ->and($result->get_error_message())->toContain('"Laptop"')
+            ->and($this->controller->authenticate(mcpRequest('', ['X-API-Key' => $desktop])))->toBeTrue();
     });
 
-    // Only someone holding the key learns it expired; a wrong key reads as
-    // any other wrong key.
-    it('gives a wrong key the ordinary refusal even after expiry', function () {
-        $this->keys->generate();
+    it('refuses a key whose timer ran out, and says Enable restarts it', function () {
+        [$key] = $this->clocked->issue('Short', HOUR_IN_SECONDS);
+        $this->now += HOUR_IN_SECONDS;
 
-        $result = ($this->lifetimeAt)(100 * DAY_IN_SECONDS)->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
+        $result = $this->clockedController->authenticate(mcpRequest('', ['X-API-Key' => $key]));
+
+        expect($result->get_error_code())->toBe('sentinel_mcp_key_timed_out')
+            ->and($result->get_error_data())->toBe(['status' => 401])
+            ->and($result->get_error_message())->toContain('Press Enable');
+    });
+
+    it('accepts the key again once enabled, for a full period', function () {
+        [$key, $record] = $this->clocked->issue('Short', HOUR_IN_SECONDS);
+        $this->now += 2 * HOUR_IN_SECONDS;
+        $this->clocked->enable($record->id);
+        $this->now += HOUR_IN_SECONDS - 1;
+
+        expect($this->clockedController->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
+    });
+
+    // Only someone holding a key learns it is off; a wrong key reads as any
+    // other wrong key.
+    it('gives a wrong key the ordinary refusal', function () {
+        [, $record] = $this->keys->issue('Laptop', 0);
+        $this->keys->disable($record->id);
+
+        $result = $this->controller->authenticate(mcpRequest('', ['X-API-Key' => WRONG_KEY]));
 
         expect($result->get_error_code())->toBe('sentinel_mcp_unauthorized');
     });
 
-    it('lets a longer lifetime revive an expired key', function () {
-        $key = $this->keys->generate();
+    it('notes when a key was last used', function () {
+        [$key, $record] = $this->keys->issue('Laptop', 0);
 
-        expect(($this->lifetimeAt)(100 * DAY_IN_SECONDS, 6)->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue()
-            ->and(($this->lifetimeAt)(5000 * DAY_IN_SECONDS, 0)->authenticate(mcpRequest('', ['X-API-Key' => $key])))->toBeTrue();
-    });
+        $this->controller->authenticate(mcpRequest('', ['X-API-Key' => $key]));
 
-    it('builds the lifetime from the setting', function () {
-        expect(McpModule::keyLifetime($this->settings)?->months)->toBe(3);
-
-        $this->settings->save(['key_lifetime_months' => 12]);
-        expect(McpModule::keyLifetime($this->settings)?->months)->toBe(12);
-
-        $this->settings->save(['key_lifetime_months' => 0]);
-        expect(McpModule::keyLifetime($this->settings)?->expires())->toBeFalse();
+        expect($this->keys->get($record->id)?->lastUsedAt)->not->toBe('');
     });
 });
 
 describe('settings', function () {
     it('keeps the plain key out of the option row', function () {
-        $key = $this->keys->generate();
+        $key = ($this->issue)();
 
         $stored = WpState::$options[McpSettings::OPTION_KEY];
 
         expect(json_encode($stored))->not->toContain(substr($key, 12))
-            ->and($stored['api_key_prefix'])->toBe(substr($key, 0, 12))
+            ->and($stored['api_keys'][0]['display_prefix'])->toBe(substr($key, 0, 12))
             ->and($key)->toStartWith('snt_');
     });
 
-    it('defaults to no key and a three-month lifetime', function () {
-        expect($this->keys->isIssued())->toBeFalse()
-            ->and($this->settings->keyHash())->toBe('')
-            ->and($this->settings->keyLifetimeMonths())->toBe(3);
+    it('defaults to no keys', function () {
+        expect($this->keys->isEmpty())->toBeTrue()
+            ->and($this->settings->keyRecords())->toBe([]);
     });
 
-    it('reads anything but an offered lifetime as the default', function (mixed $value, int $months) {
-        expect(McpSettings::lifetimeChoice($value))->toBe($months);
+    it('moves the key stored before 3.12 into the list once, with a fresh timer', function () {
+        $legacy = 'snt_' . str_repeat('cd', 32);
+        storeLegacyMcpKey($legacy, gmdate('Y-m-d H:i:s', time() - DAY_IN_SECONDS));
+
+        $keys = McpModule::keys(new McpSettings());
+        McpModule::keys(new McpSettings());
+        $record = $keys->all()[0];
+
+        expect($keys->all())->toHaveCount(1)
+            ->and($record->label)->toBe(McpSettings::LEGACY_KEY_LABEL)
+            ->and($record->displayPrefix)->toBe(substr($legacy, 0, 12))
+            ->and($record->autoDisableAfter)->toBe(90 * DAY_IN_SECONDS)
+            ->and($record->isActive(time()))->toBeTrue()
+            ->and($keys->verify($legacy)?->id)->toBe($record->id)
+            ->and(WpState::$options[McpSettings::OPTION_KEY])->toHaveKey('api_keys')
+            ->and(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('api_key_hash')
+            ->and(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('key_lifetime_months');
+    });
+
+    it('carries the old lifetime over as the period', function (int $months, int $seconds) {
+        storeLegacyMcpKey('snt_' . str_repeat('ef', 32), gmdate('Y-m-d H:i:s'), $months);
+
+        expect(McpModule::keys(new McpSettings())->all()[0]->autoDisableAfter)->toBe($seconds);
     })->with([
-        'one month' => ['1', 1],
-        'a year' => [12, 12],
-        'never' => ['0', 0],
-        'not offered' => ['7', 3],
-        'negative' => ['-1', 3],
-        'junk' => ['forever', 3],
-        'missing' => [null, 3],
+        'one month' => [1, 30 * DAY_IN_SECONDS],
+        'a year' => [12, 365 * DAY_IN_SECONDS],
+        'never' => [0, 0],
     ]);
 
-    it('keeps the key in the same three fields as before Warden', function () {
-        $this->keys->generate();
+    it('brings over a key the old lifetime had expired, disabled', function () {
+        storeLegacyMcpKey('snt_' . str_repeat('ef', 32), '2026-01-01 00:00:00');
 
-        expect(WpState::$options[McpSettings::OPTION_KEY])->toHaveKeys(['api_key_hash', 'api_key_prefix', 'api_key_created_at'])
-            ->and(WpState::$options[McpSettings::OPTION_KEY]['api_key_hash'])->toStartWith('$argon2id$');
+        expect(McpModule::keys(new McpSettings())->all()[0]->status(time()))->toBe(KeyRecord::STATUS_DISABLED);
     });
 
-    it('clears all three on revoke', function () {
-        $this->keys->generate();
-        $this->keys->revoke();
+    // Live ran 3.10, which never expired keys: an old key there must keep
+    // working. Only a row 3.11 saved carries key_lifetime_months.
+    it('keeps an old key enabled when the site never enforced a lifetime', function () {
+        storeLegacyMcpKey('snt_' . str_repeat('ef', 32), '2026-01-01 00:00:00');
+        unset(WpState::$options[McpSettings::OPTION_KEY]['key_lifetime_months']);
 
-        expect($this->settings->keyHash())->toBe('')
-            ->and($this->settings->keyDisplayPrefix())->toBe('')
-            ->and($this->settings->keyCreatedAt())->toBe('');
+        $record = McpModule::keys(new McpSettings())->all()[0];
+
+        expect($record->isActive(time()))->toBeTrue()
+            ->and($record->autoDisableAfter)->toBe(90 * DAY_IN_SECONDS);
     });
 
     // The journal-writes switch was removed in 3.10. A row saved before then
     // still carries it; the next save drops it with anything else unknown.
     it('ignores keys it does not know when saving, the old journal switch included', function () {
         WpState::$options[McpSettings::OPTION_KEY] = ['allow_journal_writes' => false];
-        $this->settings->save(['surprise' => 1, 'api_key_prefix' => 'snt_abc']);
+        $this->settings->save(['surprise' => 1]);
 
         expect(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('surprise')
-            ->and(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('allow_journal_writes')
-            ->and($this->settings->keyDisplayPrefix())->toBe('snt_abc');
+            ->and(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('allow_journal_writes');
     });
 });
 
 /**
- * Key storage that counts reads of the hash — one per verify of a key-shaped
- * string — and has no key, so every verify fails.
+ * The single key Sentinel stored before 3.12, in the fields it used.
  */
-class CountingKeyStorage implements SingleKeyStorage
+function storeLegacyMcpKey(string $key, string $createdAt, int $months = 3): void
+{
+    WpState::$options[McpSettings::OPTION_KEY] = [
+        'api_key_hash' => password_hash($key, PASSWORD_ARGON2ID, ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 1]),
+        'api_key_prefix' => substr($key, 0, 12),
+        'api_key_created_at' => $createdAt,
+        'key_lifetime_months' => $months,
+    ];
+}
+
+/**
+ * Key storage that counts reads of the records — one per verify of a
+ * key-shaped string — and has no keys, so every verify fails.
+ */
+class CountingKeyStorage implements KeySetStorage
 {
     public int $reads = 0;
 
-    public function keyHash(): string
+    public function keyRecords(): array
     {
         $this->reads++;
 
-        return '';
+        return [];
     }
 
-    public function keyDisplayPrefix(): string
-    {
-        return '';
-    }
-
-    public function keyCreatedAt(): string
-    {
-        return '';
-    }
-
-    public function storeKey(string $hash, string $displayPrefix, string $createdAt): void
-    {
-    }
-
-    public function clearKey(): void
+    public function storeKeyRecords(array $records): void
     {
     }
 }
