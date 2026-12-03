@@ -189,12 +189,12 @@ journal at `/wp-json/sentinel/v1/mcp`. It is ported from Promises' server and
 works the same way: MCP revision 2026-07-28, stateless, one JSON-RPC request
 per `POST`, tools only. It needs no other plugin, like the logger itself.
 
-**Sentinel → MCP** issues the single API key (Argon2id-hashed in the
-non-autoloaded `sentinel_mcp_settings` option, shown once), shows the endpoint
-and the command that connects Claude Code. There are no switches: a client
-with the key can read the log and the journal and add journal entries (from
-3.10.0; before that, adding entries needed **Allow journal entries** ticked).
-Without a key the endpoint rejects every request.
+**Sentinel → MCP** issues the API keys (Argon2id-hashed in the
+non-autoloaded `sentinel_mcp_settings` option, each shown once), shows the
+endpoint and the command that connects Claude Code. A client with a key can
+read the log and the journal and add journal entries (from 3.10.0; before
+that, adding entries needed **Allow journal entries** ticked). Without a key
+the endpoint rejects every request.
 Clients send the key as `Authorization: Bearer <key>` or `X-API-Key`.
 
 **Only HTTPS** (from 3.9.0): a request that is not `is_ssl()` is refused with
@@ -212,17 +212,26 @@ without its key being verified — every key-shaped guess otherwise costs a
 ("MCP client blocked after repeated failures"); the refusals after it are not,
 so a flood cannot push real entries out of the capped log.
 
-**Keys expire** (from 3.11.0, with Warden 1.2's `KeyLifetime`): a key works
-for three months after it is generated, then every request with it gets 401
-`sentinel_mcp_key_expired`, which tells the key's holder to generate a new one.
-**Key lifetime** on Sentinel → MCP overrides this: 1, 3, 6 or 12 months, or
-never expires. It counts from when the key was generated and applies to the key
-already issued, so lengthening it revives an expired key without changing it.
-The page shows when the current key expires.
+**Several keys, each with its own timer** (from 3.12.0, with Warden 1.3's
+`KeySet`): give each person or machine a labelled key of its own. Each key
+disables itself when its auto-disable period runs out — 1 hour, 8 hours, 1, 7,
+30 (the default), 90 or 365 days, or never — counted from when it was added or
+last enabled, and the page shows the time left. A key that has disabled itself
+stays off until **Enable** is pressed, which restarts the full period; a key
+can also be disabled by hand, and **Revoke** deletes it. A request with a key
+that is off gets 401 `sentinel_mcp_key_disabled` or
+`sentinel_mcp_key_timed_out`, naming the key, so its holder knows to press
+Enable; a wrong key still gets the ordinary `sentinel_mcp_unauthorized`.
+The page also shows when each key was last used.
+
+The single key of 3.11 and earlier moves into the list on first use as
+"Original key", with a period matching its old lifetime (three months unless
+changed) counted from then; a key the old lifetime had already expired comes
+across disabled. (3.11.0's **Key lifetime** setting is gone.)
 
 The key code is the suite's **Warden** library (`bleedingdeacons/warden`,
 bundled in `vendor/` like Guardian): `McpSettings` implements Warden's
-`SingleKeyStorage`, the key panel is its `SingleKeyAdminSection`, and every
+`KeySetStorage`, the keys panel is its `KeySetAdminSection`, and every
 route's `permission_callback` goes through its `OncePerRequest`, because
 WordPress calls that callback again from `rest_send_allow_header()` and would
 otherwise verify each request three times.
