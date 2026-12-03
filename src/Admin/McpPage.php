@@ -18,18 +18,18 @@ use Warden\FailureThrottle;
 use Warden\SingleKey\SingleKeyAdminSection;
 
 /**
- * Sentinel → MCP: the MCP server's key and switches.
+ * Sentinel → MCP: the MCP server's key.
  *
  * What an administrator needs to connect a client: the endpoint URL, a key,
- * the command that registers both with Claude Code, and the one switch that
- * decides whether the server can write — journal entries, on the "mcp"
- * channel.
+ * and the command that registers both with Claude Code. There are no
+ * switches: a client with the key can read the log and the journal and add
+ * journal entries on the "mcp" channel.
  *
  * The key panel is Warden's {@see SingleKeyAdminSection}: Generate,
  * Regenerate and Revoke post to admin-post.php under the action names this
- * page used before Warden, and the new key is shown once. The journal switch
- * is this page's own form, handled the same way. Handlers stop short of exit;
- * the hooks add it, so the handlers can be tested by calling them.
+ * page used before Warden, and the new key is shown once. Handlers stop
+ * short of exit; the hooks add it, so the handlers can be tested by calling
+ * them.
  */
 class McpPage
 {
@@ -39,18 +39,11 @@ class McpPage
     /** Prefixes the key panel's actions and its show-once transient. */
     public const KEY_ACTION_PREFIX = 'sentinel_mcp';
 
-    public const SAVE_ACTION = 'sentinel_mcp_save_settings';
-
     public static function init(): void
     {
         add_action('admin_menu', [self::class, 'registerPage']);
 
         self::keySection()->register();
-
-        add_action('admin_post_' . self::SAVE_ACTION, function (): void {
-            self::handleSave();
-            exit;
-        });
     }
 
     /**
@@ -84,7 +77,6 @@ class McpPage
             wp_die(esc_html__('You do not have permission to manage the Sentinel MCP server.', 'sentinel'));
         }
 
-        $settings = (new McpSettings())->all();
         $endpoint = McpController::endpointUrl();
         $keySection = self::keySection();
 
@@ -102,7 +94,7 @@ class McpPage
 
         if (McpModule::killed()) {
             echo '<div class="notice notice-warning"><p>' . esc_html__(
-                'SENTINEL_MCP_KILL is set in wp-config.php, so the endpoint is not registered. Keys and settings below are kept but have no effect until it is removed.',
+                'SENTINEL_MCP_KILL is set in wp-config.php, so the endpoint is not registered. The key below is kept but has no effect until it is removed.',
                 'sentinel'
             ) . '</p></div>';
         }
@@ -155,43 +147,11 @@ class McpPage
 
         echo '<h2>' . esc_html__('What the server can do', 'sentinel') . '</h2>';
         echo '<p>' . esc_html__(
-            'It can always read the log and the journal. Note the log can hold whatever plugins put in it — exception messages, request details, client addresses — so treat the key like an administrator password.',
+            'It can read the log and the journal, and add journal entries on the "mcp" channel. Journal entries are permanent: nothing deletes them short of dropping the table on uninstall. The log can hold whatever plugins put in it — exception messages, request details, client addresses — so treat the key like an administrator password.',
             'sentinel'
         ) . '</p>';
 
-        echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
-        wp_nonce_field(self::SAVE_ACTION);
-        echo '<input type="hidden" name="action" value="' . esc_attr(self::SAVE_ACTION) . '" />';
-        echo '<table class="form-table" role="presentation"><tbody>';
-        echo '<tr><th scope="row">' . esc_html__('Allow journal entries', 'sentinel') . '</th><td>';
-        echo '<label><input type="checkbox" name="allow_journal_writes" value="1" '
-            . checked($settings['allow_journal_writes'], true, false) . ' /> ';
-        echo esc_html__('Let the MCP client add entries to the journal, on the "mcp" channel.', 'sentinel');
-        echo '</label><p class="description">' . esc_html__(
-            'Off by default. Journal entries are permanent: nothing deletes them short of dropping the table on uninstall.',
-            'sentinel'
-        ) . '</p></td></tr>';
-        echo '</tbody></table>';
-        submit_button(__('Save settings', 'sentinel'));
-        echo '</form>';
-
         echo '</div>';
-    }
-
-    public static function handleSave(): void
-    {
-        if (!current_user_can(self::CAPABILITY)) {
-            wp_die(esc_html__('You do not have permission to manage the Sentinel MCP server.', 'sentinel'));
-        }
-
-        check_admin_referer(self::SAVE_ACTION);
-
-        // An unchecked checkbox is absent from the POST, not false.
-        (new McpSettings())->save([
-            'allow_journal_writes' => isset($_POST['allow_journal_writes']),
-        ]);
-
-        wp_safe_redirect(self::pageUrl());
     }
 
     private static function pageUrl(): string

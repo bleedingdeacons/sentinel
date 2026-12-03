@@ -12,9 +12,8 @@ if (!defined('ABSPATH')) {
 /**
  * The set of tools this server exposes.
  *
- * Populated at boot by {@see McpModule}, which decides what goes in: the read
- * tools always, and sentinel_journal_record only when an administrator has
- * switched journal writes on.
+ * Populated at boot by {@see McpModule}, which decides what goes in: the log
+ * and journal read tools, and sentinel_journal_record.
  *
  * A tool that is not registered does not appear in tools/list and cannot be
  * called — there is no second permission check at call time, because the

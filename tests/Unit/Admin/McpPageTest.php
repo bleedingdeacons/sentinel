@@ -11,20 +11,20 @@ use Sentinel\Mcp\McpModule;
 use Sentinel\Mcp\McpSettings;
 
 /*
- * Sentinel → MCP: Warden's key panel, the key shown once, and the
- * journal-writes switch.
+ * Sentinel → MCP: Warden's key panel, the key shown once, and what the
+ * server can do.
  */
 
 afterEach(function () {
     $_POST = [];
 });
 
-it('registers the page and the three form handlers, under the names used before Warden', function () {
+it('registers the page and the key handlers, under the names used before Warden', function () {
     McpPage::init();
 
     expect(has_action('admin_post_sentinel_mcp_generate_key'))->not->toBeFalse()
         ->and(has_action('admin_post_sentinel_mcp_revoke_key'))->not->toBeFalse()
-        ->and(has_action('admin_post_' . McpPage::SAVE_ACTION))->not->toBeFalse();
+        ->and(has_action('admin_post_sentinel_mcp_save_settings'))->toBeFalse();
 
     McpPage::registerPage();
 });
@@ -69,16 +69,11 @@ it('revokes the key', function () {
     expect(McpModule::key(new McpSettings())->isIssued())->toBeFalse();
 });
 
-it('saves the journal-writes switch from the checkbox', function () {
-    $_POST = ['allow_journal_writes' => '1'];
-    McpPage::handleSave();
+it('says the server can add journal entries, with no switch to turn it off', function () {
+    $html = $this->capture(fn () => McpPage::renderPage());
 
-    expect((new McpSettings())->allowJournalWrites())->toBeTrue();
-
-    $_POST = [];
-    McpPage::handleSave();
-
-    expect((new McpSettings())->allowJournalWrites())->toBeFalse();
+    expect($html)->toContain('add journal entries on the &quot;mcp&quot; channel')
+        ->not->toContain('allow_journal_writes');
 });
 
 it('says requests must be HTTPS and how the throttle behaves', function () {
@@ -94,6 +89,5 @@ it('refuses the handlers without the capability', function (string $handler) {
     match ($handler) {
         'generate' => McpPage::keySection()->handleGenerate(),
         'revoke' => McpPage::keySection()->handleRevoke(),
-        'save' => McpPage::handleSave(),
     };
-})->with(['generate', 'revoke', 'save'])->throws(WpDieException::class);
+})->with(['generate', 'revoke'])->throws(WpDieException::class);

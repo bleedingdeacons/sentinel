@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace Sentinel\Tests\Unit\Mcp;
 
 use Sentinel\Mcp\McpModule;
-use Sentinel\Mcp\McpSettings;
 
 /*
  * The tool set is the permission model: what is registered is all a client
  * can reach.
  */
 
-it('registers the six read tools by default', function () {
-    $tools = McpModule::tools(new McpSettings());
+// Reading and recording the journal need no switch: a client with the key
+// gets all seven.
+it('registers the six read tools and journal recording', function () {
+    $tools = McpModule::tools();
 
     expect(array_keys($tools->all()))->toEqualCanonicalizing([
         'sentinel_log_summary',
@@ -22,14 +23,8 @@ it('registers the six read tools by default', function () {
         'sentinel_journal_summary',
         'sentinel_journal_query',
         'sentinel_journal_get',
+        'sentinel_journal_record',
     ]);
-});
-
-it('adds journal recording only when an administrator allows it', function () {
-    $settings = new McpSettings();
-    $settings->save(['allow_journal_writes' => true]);
-
-    expect(McpModule::tools($settings)->has('sentinel_journal_record'))->toBeTrue();
 });
 
 it('is not killed unless SENTINEL_MCP_KILL is set', function () {

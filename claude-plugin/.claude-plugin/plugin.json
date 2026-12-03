@@ -1,7 +1,7 @@
 {
   "name": "sentinel",
   "version": "1.0.0",
-  "description": "Connects Claude to a WordPress site's Sentinel log and journal over MCP: summarise and search what the Bleeding Deacons plugins have logged, read journal entries, and (when the site allows it) record new ones.",
+  "description": "Connects Claude to a WordPress site's Sentinel log and journal over MCP: summarise and search what the Bleeding Deacons plugins have logged, read journal entries, and record new ones.",
   "author": {
     "name": "The Bleeding Deacons",
     "email": "thebleedingdeacons@gmail.com"

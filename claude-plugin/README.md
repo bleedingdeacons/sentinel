@@ -66,7 +66,7 @@ appear in sessions started after they are added. Remove one with
 | `sentinel_journal_summary` | Journal channels with counts and first/last times |
 | `sentinel_journal_query` | Search the journal by channel, text in the JSON, or site-time window |
 | `sentinel_journal_get` | One journal entry by uuid |
-| `sentinel_journal_record` | Add an entry on the `mcp` channel — only when **Allow journal entries** is ticked on Sentinel → MCP |
+| `sentinel_journal_record` | Add a permanent entry on the `mcp` channel |
 
 Log times are UTC; journal times are the site's timezone. The server tells
 Claude so in its instructions.

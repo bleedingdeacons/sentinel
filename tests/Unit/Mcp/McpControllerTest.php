@@ -352,10 +352,9 @@ describe('settings', function () {
             ->and($key)->toStartWith('snt_');
     });
 
-    it('defaults to no key and no journal writes', function () {
+    it('defaults to no key', function () {
         expect($this->keys->isIssued())->toBeFalse()
-            ->and($this->settings->keyHash())->toBe('')
-            ->and($this->settings->allowJournalWrites())->toBeFalse();
+            ->and($this->settings->keyHash())->toBe('');
     });
 
     it('keeps the key in the same three fields as before Warden', function () {
@@ -365,22 +364,24 @@ describe('settings', function () {
             ->and(WpState::$options[McpSettings::OPTION_KEY]['api_key_hash'])->toStartWith('$argon2id$');
     });
 
-    it('clears all three on revoke, leaving the switches alone', function () {
-        $this->settings->save(['allow_journal_writes' => true]);
+    it('clears all three on revoke', function () {
         $this->keys->generate();
         $this->keys->revoke();
 
         expect($this->settings->keyHash())->toBe('')
             ->and($this->settings->keyDisplayPrefix())->toBe('')
-            ->and($this->settings->keyCreatedAt())->toBe('')
-            ->and($this->settings->allowJournalWrites())->toBeTrue();
+            ->and($this->settings->keyCreatedAt())->toBe('');
     });
 
-    it('ignores keys it does not know when saving', function () {
-        $this->settings->save(['allow_journal_writes' => true, 'surprise' => 1]);
+    // The journal-writes switch was removed in 3.10. A row saved before then
+    // still carries it; the next save drops it with anything else unknown.
+    it('ignores keys it does not know when saving, the old journal switch included', function () {
+        WpState::$options[McpSettings::OPTION_KEY] = ['allow_journal_writes' => false];
+        $this->settings->save(['surprise' => 1, 'api_key_prefix' => 'snt_abc']);
 
         expect(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('surprise')
-            ->and($this->settings->allowJournalWrites())->toBeTrue();
+            ->and(WpState::$options[McpSettings::OPTION_KEY])->not->toHaveKey('allow_journal_writes')
+            ->and($this->settings->keyDisplayPrefix())->toBe('snt_abc');
     });
 });
 

@@ -58,7 +58,7 @@ final class McpModule
     public static function registerRoutes(): void
     {
         $settings = new McpSettings();
-        $tools = self::tools($settings);
+        $tools = self::tools();
 
         $site = SiteIdentity::current();
 
@@ -80,7 +80,7 @@ final class McpModule
      * The tool set. The registry is the permission model: a tool not added
      * here is not listed and cannot be called.
      */
-    public static function tools(McpSettings $settings): ToolRegistry
+    public static function tools(): ToolRegistry
     {
         $logs = new LogStore();
         $journal = new JournalStore();
@@ -92,10 +92,7 @@ final class McpModule
         $registry->add(new JournalSummaryTool($journal));
         $registry->add(new JournalQueryTool($journal));
         $registry->add(new JournalGetTool($journal));
-
-        if ($settings->allowJournalWrites()) {
-            $registry->add(new JournalRecordTool($journal));
-        }
+        $registry->add(new JournalRecordTool($journal));
 
         return $registry;
     }

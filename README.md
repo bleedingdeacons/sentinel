@@ -191,8 +191,10 @@ per `POST`, tools only. It needs no other plugin, like the logger itself.
 
 **Sentinel → MCP** issues the single API key (Argon2id-hashed in the
 non-autoloaded `sentinel_mcp_settings` option, shown once), shows the endpoint
-and the command that connects Claude Code, and holds the one switch:
-**Allow journal entries**. Without a key the endpoint rejects every request.
+and the command that connects Claude Code. There are no switches: a client
+with the key can read the log and the journal and add journal entries (from
+3.10.0; before that, adding entries needed **Allow journal entries** ticked).
+Without a key the endpoint rejects every request.
 Clients send the key as `Authorization: Bearer <key>` or `X-API-Key`.
 
 **Only HTTPS** (from 3.9.0): a request that is not `is_ssl()` is refused with
@@ -225,7 +227,7 @@ otherwise verify each request three times.
 | `sentinel_journal_summary` | Journal channels with counts and first/last times |
 | `sentinel_journal_query` | Search by channel, text anywhere in the JSON, site-time window |
 | `sentinel_journal_get` | One entry by uuid |
-| `sentinel_journal_record` | Adds an entry on the `mcp` channel — registered only when journal entries are allowed |
+| `sentinel_journal_record` | Adds a permanent entry on the `mcp` channel |
 
 The tool registry is the permission model, as in Promises: a tool that is not
 registered is not listed and cannot be called. Log times are UTC (the logger

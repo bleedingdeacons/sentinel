@@ -15,10 +15,10 @@ use Sentinel\Mcp\ToolException;
 /**
  * sentinel_journal_record — add an entry to the journal.
  *
- * Registered only when an administrator has turned journal writes on (Sentinel
- * → MCP). Always on the "mcp" channel: the channel names who wrote an entry,
- * and letting a remote client write as "unity" or "trusted" would make the
- * journal's record of what those plugins did untrustworthy.
+ * Always registered: anyone holding the key may add entries. Always on the
+ * "mcp" channel: the channel names who wrote an entry, and letting a remote
+ * client write as "unity" or "trusted" would make the journal's record of
+ * what those plugins did untrustworthy.
  */
 class JournalRecordTool extends BaseTool
 {

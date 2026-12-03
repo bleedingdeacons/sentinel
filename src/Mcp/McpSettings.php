@@ -21,8 +21,8 @@ use Warden\SingleKey\SingleKeyStorage;
  * It is also where Warden keeps the API key: {@see SingleKeyStorage} over the
  * same three fields, so the key lives in this row like everything else.
  *
- * The defaults expose nothing: no key means the endpoint rejects every
- * request, and journal writes are off.
+ * The default exposes nothing: no key means the endpoint rejects every
+ * request.
  */
 class McpSettings implements SingleKeyStorage
 {
@@ -32,26 +32,20 @@ class McpSettings implements SingleKeyStorage
      * @var array{
      *     api_key_hash: string,
      *     api_key_prefix: string,
-     *     api_key_created_at: string,
-     *     allow_journal_writes: bool
+     *     api_key_created_at: string
      * }
      */
     private const DEFAULTS = [
         'api_key_hash' => '',
         'api_key_prefix' => '',
         'api_key_created_at' => '',
-        // Off by default. Reading the log is harmless to get wrong; a journal
-        // entry is permanent — nothing in Sentinel deletes one — so an admin
-        // has to opt in before a model can add any.
-        'allow_journal_writes' => false,
     ];
 
     /**
      * @return array{
      *     api_key_hash: string,
      *     api_key_prefix: string,
-     *     api_key_created_at: string,
-     *     allow_journal_writes: bool
+     *     api_key_created_at: string
      * }
      */
     public function all(): array
@@ -66,7 +60,6 @@ class McpSettings implements SingleKeyStorage
             'api_key_hash' => isset($stored['api_key_hash']) ? (string) $stored['api_key_hash'] : self::DEFAULTS['api_key_hash'],
             'api_key_prefix' => isset($stored['api_key_prefix']) ? (string) $stored['api_key_prefix'] : self::DEFAULTS['api_key_prefix'],
             'api_key_created_at' => isset($stored['api_key_created_at']) ? (string) $stored['api_key_created_at'] : self::DEFAULTS['api_key_created_at'],
-            'allow_journal_writes' => isset($stored['allow_journal_writes']) ? (bool) $stored['allow_journal_writes'] : self::DEFAULTS['allow_journal_writes'],
         ];
     }
 
@@ -113,12 +106,5 @@ class McpSettings implements SingleKeyStorage
     public function clearKey(): void
     {
         $this->storeKey('', '', '');
-    }
-
-    // ── Switches ──
-
-    public function allowJournalWrites(): bool
-    {
-        return $this->all()['allow_journal_writes'];
     }
 }
