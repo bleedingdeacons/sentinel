@@ -10,6 +10,7 @@ if (!defined('ABSPATH')) {
 }
 
 use Sentinel\Logger\HasLogger;
+use Warden\FailureThrottle;
 use Warden\OncePerRequest;
 use Warden\PresentedKey;
 use Warden\SingleKey\SingleKey;
@@ -39,6 +40,9 @@ class McpController
     public const NAMESPACE = 'sentinel/v1';
     public const ROUTE = '/mcp';
 
+    /** Names this endpoint's buckets in Warden's failure throttle. */
+    public const THROTTLE_NAME = 'sentinel_mcp';
+
     /**
      * The permission_callback for every route here: judge(), once per request.
      *
@@ -51,13 +55,26 @@ class McpController
      */
     private OncePerRequest $permission;
 
+    /**
+     * Failed attempts one address may make before it is refused unverified,
+     * or null when the loaded Warden predates FailureThrottle (1.1).
+     */
+    private ?FailureThrottle $throttle;
+
     public function __construct(
         private Server $server,
         private SingleKey $key,
         private ToolRegistry $tools,
-        private ?SiteIdentity $site = null
+        private ?SiteIdentity $site = null,
+        ?FailureThrottle $throttle = null
     ) {
         $this->permission = new OncePerRequest(fn (WP_REST_Request $request): bool|WP_Error => $this->judge($request));
+
+        // One copy of Warden loads per request, and it may be an older one
+        // shipped by Integrity or Promises — but a class that copy lacks is
+        // still found in Sentinel's own vendor/, so this guard only matters
+        // if every copy on the site is older.
+        $this->throttle = $throttle ?? (class_exists(FailureThrottle::class) ? new FailureThrottle(self::THROTTLE_NAME) : null);
     }
 
     protected static function logChannel(): string
@@ -101,6 +118,75 @@ class McpController
 
         // Nothing here may be cached; see noStore().
         add_filter('rest_post_dispatch', [$this, 'noStore'], 20, 3);
+
+        // A throttled refusal says when to come back; see retryAfter().
+        add_filter('rest_post_dispatch', [$this, 'retryAfter'], 20, 3);
+    }
+
+    /**
+     * Whether this request may carry a key: HTTPS, or a site that has said
+     * plain HTTP is acceptable.
+     *
+     * The key is a bearer secret in a header, so over plain HTTP anyone on the
+     * path can read it. Refusing does not unsend it, but it stops a client
+     * misconfigured with an http:// address from working silently, so the
+     * mistake is seen — and the refusal tells its owner to replace the key.
+     *
+     * The escape hatches are for development: SENTINEL_MCP_ALLOW_HTTP in
+     * wp-config.php, or a site whose environment type is "local". Behind a
+     * proxy that terminates TLS, is_ssl() is true only if the site is told so
+     * (the usual HTTP_X_FORWARDED_PROTO line in wp-config.php), as WordPress
+     * itself needs for its admin.
+     */
+    public static function acceptsTransport(): bool
+    {
+        return is_ssl() || self::allowsPlainHttp();
+    }
+
+    /**
+     * Whether the site has said plain HTTP is acceptable: the constant, or an
+     * environment type of "local".
+     */
+    public static function allowsPlainHttp(): bool
+    {
+        if (defined('SENTINEL_MCP_ALLOW_HTTP') && SENTINEL_MCP_ALLOW_HTTP) {
+            return true;
+        }
+
+        return function_exists('wp_get_environment_type') && wp_get_environment_type() === 'local';
+    }
+
+    /**
+     * Add Retry-After to a 429 from /mcp or /mcp/health.
+     *
+     * The verdict is cached by OncePerRequest and WordPress turns the
+     * WP_Error into this response, so the status is the signal: only the
+     * throttle refuses with 429 here.
+     *
+     * @param mixed $response
+     * @param mixed $server
+     * @return mixed
+     */
+    public function retryAfter($response, $server, WP_REST_Request $request)
+    {
+        if (!$response instanceof WP_REST_Response || $response->get_status() !== 429 || $this->throttle === null) {
+            return $response;
+        }
+
+        if (!$this->isOwnRoute($request)) {
+            return $response;
+        }
+
+        $response->header('Retry-After', (string) $this->throttle->retryAfter());
+
+        return $response;
+    }
+
+    private function isOwnRoute(WP_REST_Request $request): bool
+    {
+        $route = '/' . ltrim($request->get_route(), '/');
+
+        return $route === '/' . self::NAMESPACE . self::ROUTE || str_starts_with($route, '/' . self::NAMESPACE . self::ROUTE . '/');
     }
 
     /**
@@ -125,9 +211,7 @@ class McpController
             return $response;
         }
 
-        $route = '/' . ltrim($request->get_route(), '/');
-
-        if ($route === '/' . self::NAMESPACE . self::ROUTE || str_starts_with($route, '/' . self::NAMESPACE . self::ROUTE . '/')) {
+        if ($this->isOwnRoute($request)) {
             $response->header('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0, private');
         }
 
@@ -156,8 +240,8 @@ class McpController
     }
 
     /**
-     * Bearer token or X-API-Key, checked against the stored hash — once per
-     * request, however often WordPress asks.
+     * Bearer token or X-API-Key over HTTPS, checked against the stored hash —
+     * once per request, however often WordPress asks.
      */
     public function authenticate(WP_REST_Request $request): bool|WP_Error
     {
@@ -165,10 +249,36 @@ class McpController
     }
 
     /**
+     * In order of cost: the throttle (one transient read), the transport,
+     * then the key (a full Argon2id verify).
+     *
      * @return true|WP_Error
      */
     private function judge(WP_REST_Request $request): bool|WP_Error
     {
+        $ip = self::clientIp();
+
+        // Not logged: the failures that spent the budget were, and the one
+        // that spent it said so. Logging every refusal after it would let a
+        // flood push real entries out of the capped log.
+        if ($this->throttle !== null && $this->throttle->isBlocked($ip)) {
+            return new WP_Error(
+                'sentinel_mcp_too_many_attempts',
+                'Too many failed attempts from this address. Try again later.',
+                ['status' => 429]
+            );
+        }
+
+        if (!self::acceptsTransport()) {
+            $this->fail($request, $ip, 'not HTTPS');
+
+            return new WP_Error(
+                'sentinel_mcp_https_required',
+                'This endpoint accepts HTTPS only. If this request carried an API key, it crossed the network unencrypted: generate a new one on Sentinel → MCP and use the https:// address.',
+                ['status' => 403]
+            );
+        }
+
         $presented = PresentedKey::fromRequest($request);
 
         if ($this->key->verify($presented)) {
@@ -176,17 +286,49 @@ class McpController
         }
 
         // One message for every failure; which it was goes to the log.
-        self::logWarning('MCP request rejected', [
-            'reason' => $presented === '' ? 'no credential presented' : 'key did not match',
-            'route' => $request->get_route(),
-            'ip' => isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash((string) $_SERVER['REMOTE_ADDR'])) : 'unknown',
-        ]);
+        $this->fail($request, $ip, $presented === '' ? 'no credential presented' : 'key did not match');
 
         return new WP_Error(
             'sentinel_mcp_unauthorized',
             'A valid API key is required. Send it as "Authorization: Bearer <key>" or in the X-API-Key header. Keys are issued on Sentinel → MCP.',
             ['status' => 401]
         );
+    }
+
+    /**
+     * Log a refused request and count it against its address, logging once
+     * more if this is the failure that shuts the address out.
+     */
+    private function fail(WP_REST_Request $request, string $ip, string $reason): void
+    {
+        $context = [
+            'reason' => $reason,
+            'route' => $request->get_route(),
+            'ip' => $ip !== '' ? $ip : 'unknown',
+        ];
+
+        self::logWarning('MCP request rejected', $context);
+
+        if ($this->throttle !== null && $this->throttle->penalise($ip)) {
+            self::logWarning('MCP client blocked after repeated failures', $context + [
+                'failures' => $this->throttle->maxFailures,
+                'retry_after' => $this->throttle->retryAfter(),
+            ]);
+        }
+    }
+
+    /**
+     * The client's address: REMOTE_ADDR only, through Warden where it can.
+     */
+    private static function clientIp(): string
+    {
+        if (class_exists(FailureThrottle::class)) {
+            return FailureThrottle::clientIp();
+        }
+
+        $address = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash((string) $_SERVER['REMOTE_ADDR'])) : '';
+
+        return filter_var($address, FILTER_VALIDATE_IP) !== false ? $address : '';
     }
 
     /**

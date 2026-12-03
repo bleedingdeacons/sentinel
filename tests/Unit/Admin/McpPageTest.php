@@ -81,6 +81,13 @@ it('saves the journal-writes switch from the checkbox', function () {
     expect((new McpSettings())->allowJournalWrites())->toBeFalse();
 });
 
+it('says requests must be HTTPS and how the throttle behaves', function () {
+    $html = $this->capture(fn () => McpPage::renderPage());
+
+    expect($html)->toContain('Requests that are not HTTPS are refused.')
+        ->toContain('After 20 failed attempts within 15 minutes');
+});
+
 it('refuses the handlers without the capability', function (string $handler) {
     $this->denyCapability();
 

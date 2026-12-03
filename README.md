@@ -195,6 +195,21 @@ and the command that connects Claude Code, and holds the one switch:
 **Allow journal entries**. Without a key the endpoint rejects every request.
 Clients send the key as `Authorization: Bearer <key>` or `X-API-Key`.
 
+**Only HTTPS** (from 3.9.0): a request that is not `is_ssl()` is refused with
+403, before its key is checked, and told to replace the key it may have sent
+in clear. `define('SENTINEL_MCP_ALLOW_HTTP', true)`, or a site whose
+`wp_get_environment_type()` is `local`, allows plain HTTP for development.
+Behind a proxy that terminates TLS, the site needs the usual
+`HTTP_X_FORWARDED_PROTO` line in `wp-config.php`, as its admin already does.
+
+**Failed attempts are throttled** (from 3.9.0, with Warden 1.1's
+`FailureThrottle`): after 20 failures from one `REMOTE_ADDR` in a 15-minute
+window, that address gets 429 with `Retry-After` until the window turns,
+without its key being verified — every key-shaped guess otherwise costs a
+64 MiB Argon2id verify. The failure that spends the budget is logged once
+("MCP client blocked after repeated failures"); the refusals after it are not,
+so a flood cannot push real entries out of the capped log.
+
 The key code is the suite's **Warden** library (`bleedingdeacons/warden`,
 bundled in `vendor/` like Guardian): `McpSettings` implements Warden's
 `SingleKeyStorage`, the key panel is its `SingleKeyAdminSection`, and every

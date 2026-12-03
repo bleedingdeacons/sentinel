@@ -70,3 +70,6 @@ appear in sessions started after they are added. Remove one with
 
 Log times are UTC; journal times are the site's timezone. The server tells
 Claude so in its instructions.
+
+The endpoint must be `https://`: plain HTTP is refused. After 20 failed key
+checks in 15 minutes, an address is refused (429) until the 15 minutes are up.
