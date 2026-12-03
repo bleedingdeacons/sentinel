@@ -83,6 +83,9 @@ class PluginBuilder
         // Editor config
             '.editorconfig',
 
+        // Scanner config
+            '.semgrepignore',
+
         // Build script
             'build.php',
 
