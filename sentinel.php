@@ -6,7 +6,7 @@
  * Version: 3.12.1
  * Build date: 2026/12/05 21:58:09
  * Requires at least: 6.0
- * Requires PHP: 8.4
+ * Requires PHP: 8.6
  * GitHub Plugin URI: https://github.com/bleedingdeacons/sentinel
  * GitHub Branch: main
  * Author: The Bleeding Deacons

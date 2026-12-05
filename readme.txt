@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 7.1.1
 Stable tag: 3.12.1
 Build date: 2026-05-31
-Requires PHP: 8.4
+Requires PHP: 8.6
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 
@@ -87,7 +87,7 @@ The `DashboardWidget` class maintains a static registry of monitored plugins (fi
 == Requirements ==
 
 * **WordPress** 6.0+
-* **PHP** 8.1+
+* **PHP** 8.6+
 
 Sentinel does not depend on any other Intergroup plugins — it simply monitors whichever ones are installed.
 
