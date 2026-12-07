@@ -31,16 +31,6 @@ final class InMemoryDeviceRepository implements DeviceRepository
      */
     public array $hashes = [];
 
-    /**
-     * Device id => the secret alert payloads are encrypted to.
-     *
-     * Held beside the hashes for the same reason: the real table stores
-     * it on the row, and Device deliberately does not carry it.
-     *
-     * @var array<int, string>
-     */
-    public array $payloadKeys = [];
-
     private int $nextId = 1;
 
     /** @param array<int, Device> $devices */
@@ -71,7 +61,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
         string $pushProvider,
         string $pushToken,
         int $now,
-        string $payloadKey = '',
+        string $publicKey = '',
     ): Device {
         if ($this->failOnCreate) {
             throw new \RuntimeException('The device could not be enrolled: the write failed.');
@@ -87,11 +77,11 @@ final class InMemoryDeviceRepository implements DeviceRepository
             $pushToken,
             $now,
             $now,
+            publicKey: $publicKey,
         );
 
         $this->devices[] = $device;
         $this->hashes[$device->id] = $tokenHash;
-        $this->payloadKeys[$device->id] = $payloadKey;
 
         return $device;
     }
@@ -222,11 +212,6 @@ final class InMemoryDeviceRepository implements DeviceRepository
         return $this->replace($id, static fn(Device $d): Device => $d->withErrorAlerts($enabled));
     }
 
-    public function payloadKeyFor(int $id): string
-    {
-        return $this->payloadKeys[$id] ?? '';
-    }
-
     public function markKeyFault(int $id, int $now): bool
     {
         return $this->replace($id, static fn(Device $d): Device => new Device(
@@ -243,6 +228,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
             $now,
             $d->lockScreen,
             $d->errorAlerts,
+            $d->publicKey,
         ));
     }
 
@@ -266,6 +252,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
             $d->keyFaultAt,
             $lockScreen,
             $d->errorAlerts,
+            $d->publicKey,
         ));
     }
 
@@ -285,6 +272,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
             $d->keyFaultAt,
             $d->lockScreen,
             $d->errorAlerts,
+            $d->publicKey,
         ));
     }
 
@@ -304,6 +292,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
             $d->keyFaultAt,
             $d->lockScreen,
             $d->errorAlerts,
+            $d->publicKey,
         ));
     }
 
@@ -328,6 +317,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
             $d->keyFaultAt,
             $d->lockScreen,
             $d->errorAlerts,
+            $d->publicKey,
         ));
     }
 
@@ -338,11 +328,7 @@ final class InMemoryDeviceRepository implements DeviceRepository
                 continue;
             }
 
-            // The payload key goes with the row, as it does in the real
-            // table where it is a column on it. Leaving it behind would
-            // let payloadKeyFor() answer with a secret for a handset that
-            // no longer exists.
-            unset($this->devices[$index], $this->hashes[$id], $this->payloadKeys[$id]);
+            unset($this->devices[$index], $this->hashes[$id]);
             $this->devices = array_values($this->devices);
 
             return true;

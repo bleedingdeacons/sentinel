@@ -9,7 +9,6 @@ if (!defined('ABSPATH')) {
 }
 
 use LogicException;
-use Sentinel\Monitor\Core\Cipher;
 use RuntimeException;
 use wpdb;
 
@@ -50,14 +49,8 @@ final class WpdbDeviceRepository implements DeviceRepository
         return $prefix . self::TABLE_SUFFIX;
     }
 
-    /** Domain separator for the encryption key. See {@see Cipher}. */
-    private const CIPHER_DOMAIN = 'sentinel-monitor-device-payload-key';
-
-    private readonly Cipher $cipher;
-
     public function __construct(private readonly wpdb $wpdb)
     {
-        $this->cipher = new Cipher(self::CIPHER_DOMAIN);
     }
 
     /**
@@ -70,22 +63,22 @@ final class WpdbDeviceRepository implements DeviceRepository
      * maximum and have grown twice, and a truncated one is a handset
      * that silently never rings.
      *
-     * payload_key holds the base64 of an encrypted 32-byte secret, so it
-     * is about 120 characters; 255 leaves room without another migration.
-     * It is not indexed and never searched — the only way in is by device
-     * id. Defaulted to empty rather than made nullable so that handsets
-     * enrolled before this column existed read as "no key" without a
-     * null check at every call site; they get one by enrolling again.
+     * public_key is 1,624 characters of base64. Nullable because a TEXT
+     * column cannot have a default: null is a handset enrolled before the
+     * column existed, which gets a key by enrolling again.
+     *
+     * The payload_key column it replaced held secrets nothing reads any
+     * more. dbDelta never drops a column, so that is done here.
      *
      * key_fault_at is nullable rather than defaulted, because here the
      * absence genuinely is a third state: null means "this handset has
      * never reported being unable to read an alert", which is not the
      * same as reporting it at the epoch.
      *
-     * lock_screen is defaulted to empty for the same reason payload_key
-     * is: a handset enrolled before the column existed, or running a
-     * build too old to report, reads as "not known" without a null check
-     * at every call site. Empty is deliberately *not* reassuring — see
+     * lock_screen is defaulted to empty: a handset enrolled before the
+     * column existed, or running a build too old to report, reads as "not
+     * known" without a null check at every call site. Empty is
+     * deliberately *not* reassuring — see
      * {@see \Sentinel\Monitor\Devices\Device::LOCK_SCREEN_UNKNOWN}.
      */
     public static function install(wpdb $wpdb): void
@@ -106,7 +99,7 @@ final class WpdbDeviceRepository implements DeviceRepository
             platform VARCHAR(32) NOT NULL DEFAULT '',
             push_provider VARCHAR(16) NOT NULL DEFAULT '',
             push_token VARCHAR(512) NOT NULL DEFAULT '',
-            payload_key VARCHAR(255) NOT NULL DEFAULT '',
+            public_key TEXT NULL,
             key_fault_at BIGINT UNSIGNED NULL,
             lock_screen VARCHAR(16) NOT NULL DEFAULT '',
             error_alerts TINYINT(1) NOT NULL DEFAULT 0,
@@ -120,6 +113,10 @@ final class WpdbDeviceRepository implements DeviceRepository
         ) {$charset};";
 
         dbDelta($sql);
+
+        if ($wpdb->get_var("SHOW COLUMNS FROM {$table} LIKE 'payload_key'")) {
+            $wpdb->query("ALTER TABLE {$table} DROP COLUMN payload_key");
+        }
     }
 
     public function create(
@@ -131,41 +128,9 @@ final class WpdbDeviceRepository implements DeviceRepository
         string $pushProvider,
         string $pushToken,
         int $now,
-        string $payloadKey = '',
+        string $publicKey = '',
     ): Device {
         $table = self::tableName($this->wpdb);
-
-        // Encrypted before the insert rather than inside it, because the
-        // failure has to be able to stop the enrolment.
-        //
-        // Cipher::encrypt() reports failure by answering '', which is also
-        // exactly what a handset enrolled before this column existed
-        // stores. Writing it would enrol a device the server believes has
-        // no key while the handset holds one it believes is live — and the
-        // handset would have no way to find out, because the key is
-        // returned to it in the same response that reported success. The
-        // two ends would then disagree about whether payloads are
-        // encrypted, which is worse than not enrolling at all.
-        $storedKey = '';
-        if ($payloadKey !== '') {
-            $storedKey = $this->cipher->encrypt($payloadKey);
-
-            // Not covered by a test: openssl_encrypt() is an internal
-            // function, this project has no patchwork.json making
-            // internals redefinable, and there is no input to
-            // aes-256-gcm with a valid 32-byte key that makes it fail.
-            // Instrumenting every test run to reach one defensive branch
-            // costs more than it proves. The invariant that matters —
-            // that a device reported as enrolled always has a readable
-            // key — is covered by
-            // testTheIssuedPayloadKeyIsTheOneStoredAgainstTheDevice.
-            if ($storedKey === '') {
-                throw new RuntimeException(
-                    'The device could not be enrolled: its payload key could not be encrypted. '
-                    . 'Check that the openssl extension is available and AUTH_KEY is set.'
-                );
-            }
-        }
 
         $inserted = $this->wpdb->insert(
             $table,
@@ -177,7 +142,7 @@ final class WpdbDeviceRepository implements DeviceRepository
                 'platform'      => $platform,
                 'push_provider' => $pushProvider,
                 'push_token'    => $pushToken,
-                'payload_key'   => $storedKey,
+                'public_key'    => $publicKey,
                 'created_at'    => $now,
                 'last_seen_at'  => $now,
             ],
@@ -209,6 +174,7 @@ final class WpdbDeviceRepository implements DeviceRepository
             $pushToken,
             $now,
             $now,
+            publicKey: $publicKey,
         );
     }
 
@@ -443,23 +409,6 @@ final class WpdbDeviceRepository implements DeviceRepository
         return is_int($updated) && $updated > 0;
     }
 
-
-    public function payloadKeyFor(int $id): string
-    {
-        $table = self::tableName($this->wpdb);
-
-        $stored = $this->wpdb->get_var($this->wpdb->prepare(
-            "SELECT payload_key FROM {$table} WHERE id = %d LIMIT 1",
-            $id,
-        ));
-
-        if (!is_string($stored) || $stored === '') {
-            return '';
-        }
-
-        return $this->cipher->decrypt($stored);
-    }
-
     public function touch(int $id, int $now): bool
     {
         $table = self::tableName($this->wpdb);
@@ -545,7 +494,7 @@ final class WpdbDeviceRepository implements DeviceRepository
     {
         return 'id, token_hash, member_email, member_id, label, platform, '
             . 'push_provider, push_token, created_at, last_seen_at, revoked_at, '
-            . 'key_fault_at, lock_screen, error_alerts';
+            . 'key_fault_at, lock_screen, error_alerts, public_key';
     }
 
     /**
@@ -579,6 +528,7 @@ final class WpdbDeviceRepository implements DeviceRepository
             ($row['key_fault_at'] ?? null) !== null ? (int) $row['key_fault_at'] : null,
             (string) ($row['lock_screen'] ?? ''),
             (int) ($row['error_alerts'] ?? 0) === 1,
+            (string) ($row['public_key'] ?? ''),
         );
     }
 }

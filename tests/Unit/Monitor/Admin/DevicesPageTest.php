@@ -1777,14 +1777,9 @@ final class PagingDeviceRepository implements DeviceRepository
         string $pushProvider,
         string $pushToken,
         int $now,
-        string $payloadKey = '',
+        string $publicKey = '',
     ): Device {
         throw new LogicException('not reachable from the devices screen');
-    }
-
-    public function payloadKeyFor(int $id): string
-    {
-        return '';
     }
 
     public function markKeyFault(int $id, int $now): bool

@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace Sentinel\Tests\Monitor;
 
 use BleedingDeacons\WpMocks\WpState;
+use Principle\Purpose;
+use Principle\Testing\TestDevice;
 use Sentinel\Monitor\Alerts\Alert;
+use Sentinel\Monitor\Alerts\AlertRequest;
 use Sentinel\Monitor\Alerts\Fcm\FcmClient;
 use Sentinel\Monitor\Alerts\Fcm\ServiceAccount;
 use Sentinel\Monitor\Alerts\Transport\FcmTransport;
 use Sentinel\Monitor\Core\Settings;
 use Sentinel\Monitor\Devices\Device;
-use Sentinel\Tests\Monitor\Fixtures\InMemoryDeviceRepository;
 
 /**
  * The message shape is the whole point of this class, and most of it is
@@ -47,7 +49,15 @@ function configuredSettings(): Settings
     return $settings;
 }
 
-function device(string $platform = 'android', string $push = Device::PUSH_FCM): Device
+/** The handset's own keys: what it opens its alerts with. */
+function handset(): TestDevice
+{
+    static $handset = null;
+
+    return $handset ??= TestDevice::generate();
+}
+
+function device(string $platform = 'android', string $push = Device::PUSH_FCM, ?string $publicKey = null): Device
 {
     return new Device(
         id: 7,
@@ -58,6 +68,7 @@ function device(string $platform = 'android', string $push = Device::PUSH_FCM): 
         pushProvider: $push,
         pushToken: $push === Device::PUSH_NONE ? '' : 'device-token',
         createdAt: 1_000,
+        publicKey: $publicKey ?? handset()->publicKey()->toBase64(),
     );
 }
 
@@ -134,105 +145,48 @@ beforeEach(function () {
      * @return array<string, mixed>
      */
     $this->deliver = function (Alert $alert, Device $device, ?Settings $settings = null): array {
-        // Both platforms are sealed now, so a delivery that succeeds needs
-        // a key. Seeded here rather than in each of the twenty tests that
-        // only care about the message shape. The tests about refusal build
-        // their transport directly and never come through this helper,
-        // which is what keeps them meaning what they say.
-        ($this->keyFor)($device);
-
-        $transport = new FcmTransport(($this->client)(), $settings ?? configuredSettings(), $this->devices);
+        $transport = new FcmTransport(($this->client)(), $settings ?? configuredSettings());
         $this->assertTrue($transport->deliver($alert, $device));
         $this->assertCount(1, $this->sent);
 
         return $this->sent[0];
     };
 
-    // ── payload encryption ────────────────────────────────────────────
+    // ── sealing ───────────────────────────────────────────────────────
 
     /**
-     * This device's payload key, minting one if the test has not.
-     */
-    $this->keyFor = function (Device $device): string {
-        return $this->devices->payloadKeys[$device->id] ??= base64_encode(random_bytes(32));
-    };
-
-    /**
-     * Deliver, then open the blob the way the handset does.
-     *
-     * Most of what these tests assert about is now inside the envelope on
-     * both platforms, so reading it back out is the ordinary case rather
-     * than a special one.
+     * Deliver, then open the alert the way the handset does.
      *
      * @return array<string, string>
      */
-    $this->opened = function (Alert $alert, Device $device): array {
-        $key = ($this->keyFor)($device);
-
-        return ($this->open)(($this->sealedFor)(($this->deliver)($alert, $device)), $key);
-    };
+    $this->opened = fn(Alert $alert, Device $device): array => ($this->open)(($this->deliver)($alert, $device));
 
     /**
-     * The sealed blob, having first checked it is travelling alone.
+     * Open a message's envelope, having first checked it travels alone: a
+     * field left outside it is readable by whoever handles the push.
      *
      * @param array<string, mixed> $message
-     */
-    $this->sealedFor = function (array $message): string {
-        $data = $message['data'];
-
-        // One key, and only one. This is the assertion the whole change
-        // is for: a field left outside the blob is a field readable by
-        // whoever handles the push on the way, and the way to stop one
-        // being added back is to refuse the whole shape rather than to
-        // list the names as they occur to us.
-        $this->assertSame(['ciphertext'], array_keys($data), 'nothing may travel beside the sealed payload');
-
-        return $data['ciphertext'];
-    };
-
-    /**
-     * Decrypt as the handset would, to prove the handset can.
-     *
-     * Deliberately hand-rolled from the wire format rather than routed
-     * through {@see \Sentinel\Monitor\Alerts\PayloadCipher} — this is the half of
-     * the contract Monitor implements, in a different language in a
-     * different repository, and a helper shared with the code under test
-     * would pass just as happily if both ends changed together.
      *
      * @return array<string, string>
      */
-    $this->open = function (string $sealed, string $base64Key): array {
-        $raw = base64_decode($sealed, true);
-        $this->assertIsString($raw);
+    $this->open = function (array $message): array {
+        $data = $message['data'];
+        $this->assertSame(['v', 'c', 'p'], array_keys($data), 'nothing may travel beside the sealed payload');
+        $this->assertSame('1', $data['v']);
 
-        $compressed = openssl_decrypt(
-            substr($raw, 28),
-            'aes-256-gcm',
-            (string) base64_decode($base64Key, true),
-            OPENSSL_RAW_DATA,
-            substr($raw, 0, 12),
-            substr($raw, 12, 16),
-        );
+        $opened = handset()->open(['v' => (int) $data['v']] + $data, Purpose::MONITOR_ALERT);
+        $this->assertIsString($opened, 'the handset must be able to open what it is sent');
 
-        $this->assertIsString($compressed, 'the handset must be able to decrypt with the key it was issued');
-
-        $plain = gzdecode($compressed);
-        $this->assertIsString($plain, 'the handset must be able to decompress what it decrypted');
-
-        return (array) json_decode($plain, true);
+        return (array) json_decode($opened, true);
     };
 
     WpState::$options = [];
     WpState::$transients = [];
     $this->sent = [];
-    // Seeded per test; a device with a key here gets an encrypted payload.
-    $this->devices = new InMemoryDeviceRepository();
 });
 
 test('an android handset gets the whole payload encrypted', function () {
     $device = device('android');
-    $key = base64_encode(random_bytes(32));
-    $this->devices->payloadKeys[$device->id] = $key;
 
     $alert = alert(
         title: 'Callback wanted CR-000123',
@@ -240,15 +194,16 @@ test('an android handset gets the whole payload encrypted', function () {
         payload: ['area' => 'BS5'],
     );
 
-    $sealed = ($this->sealedFor)(($this->deliver)($alert, $device));
+    $message = ($this->deliver)($alert, $device);
 
     // The whole point: nothing readable crosses Google.
-    $this->assertStringNotContainsString('Callback wanted', $sealed);
-    $this->assertStringNotContainsString('BS5', $sealed);
-    $this->assertStringNotContainsString('call_request', $sealed);
+    $sent = (string) json_encode($message);
+    $this->assertStringNotContainsString('Callback wanted', $sent);
+    $this->assertStringNotContainsString('BS5', $sent);
+    $this->assertStringNotContainsString('call_request', $sent);
 
     // And everything survives the trip, opened the way Monitor opens it.
-    $opened = ($this->open)($sealed, $key);
+    $opened = ($this->open)($message);
 
     $this->assertSame('12', $opened['alert_id']);
     $this->assertSame('call_request', $opened['kind']);
@@ -276,13 +231,8 @@ test('the contact flag travels so a pushed alert can offer to fetch it', functio
     // a duplicate. On Android, where push usually wins, that made the
     // whole caller-details flow unreachable.
     $device = device('android');
-    $key = base64_encode(random_bytes(32));
-    $this->devices->payloadKeys[$device->id] = $key;
 
-    $opened = ($this->open)(
-        ($this->sealedFor)(($this->deliver)(alert(hasContact: true), $device)),
-        $key,
-    );
+    $opened = ($this->opened)(alert(hasContact: true), $device);
 
     $this->assertSame('1', $opened['has_contact']);
 });
@@ -293,13 +243,8 @@ test('an alert with no contact says so rather than saying nothing', function () 
     // today — but a handset can only distinguish "no contact" from
     // "an older server that never said" if the field is always there.
     $device = device('android');
-    $key = base64_encode(random_bytes(32));
-    $this->devices->payloadKeys[$device->id] = $key;
 
-    $opened = ($this->open)(
-        ($this->sealedFor)(($this->deliver)(alert(), $device)),
-        $key,
-    );
+    $opened = ($this->opened)(alert(), $device);
 
     $this->assertSame('0', $opened['has_contact']);
 });
@@ -309,16 +254,8 @@ test('a plugin cannot forge the contact flag', function () {
     // claiming has_contact cannot make a handset offer to fetch
     // details that are not there.
     $device = device('android');
-    $key = base64_encode(random_bytes(32));
-    $this->devices->payloadKeys[$device->id] = $key;
 
-    $opened = ($this->open)(
-        ($this->sealedFor)(($this->deliver)(
-            alert(payload: ['has_contact' => '1']),
-            $device,
-        )),
-        $key,
-    );
+    $opened = ($this->opened)(alert(payload: ['has_contact' => '1']), $device);
 
     $this->assertSame('0', $opened['has_contact']);
 });
@@ -328,7 +265,6 @@ test('the fields the handset once needed in the clear are sealed too', function 
     // to know what it was holding before it could open it. It does
     // not: it holds one key and opens one blob.
     $device = device('android');
-    $this->devices->payloadKeys[$device->id] = base64_encode(random_bytes(32));
 
     $data = ($this->deliver)(alert(), $device)['data'];
 
@@ -343,30 +279,28 @@ test('a plugins extras cannot escape the sealed payload', function () {
     // up outside the blob, or a plugin would be able to put readable
     // text on the push by choosing a name nothing strips.
     $device = device('android');
-    $key = base64_encode(random_bytes(32));
-    $this->devices->payloadKeys[$device->id] = $key;
 
-    $alert = alert(payload: ['ciphertext' => 'spoofed', 'area' => 'BS5']);
+    $message = ($this->deliver)(alert(payload: ['c' => 'spoofed', 'aps' => 'spoofed']), $device);
 
-    $sealed = ($this->sealedFor)(($this->deliver)($alert, $device));
+    $this->assertNotSame('spoofed', $message['data']['c']);
+    $this->assertIsArray($message['apns']['payload']['aps']);
 
-    $this->assertNotSame('spoofed', $sealed);
-    $this->assertSame('spoofed', ($this->open)($sealed, $key)['ciphertext']);
+    $opened = ($this->open)($message);
+    $this->assertSame('spoofed', $opened['c']);
+    $this->assertSame('spoofed', $opened['aps']);
 });
 
 test('an ios handset is encrypted too', function () {
     // It used to be exempt: an iOS lock screen is drawn by the system
-    // from `aps` before any of Monitor runs, so ciphertext alone would
+    // from `aps` before any of Monitor runs, so sealing alone would
     // have hidden nothing. Monitor's notification service extension is
     // what changed that — mutable-content launches it, and it opens
     // the blob and rewrites the words before the lock screen renders.
     $device = device('ios');
-    $key = ($this->keyFor)($device);
 
     $message = ($this->deliver)(alert(title: 'Callback wanted'), $device);
 
-    $sealed = ($this->sealedFor)($message);
-    $this->assertSame('Callback wanted', ($this->open)($sealed, $key)['title']);
+    $this->assertSame('Callback wanted', ($this->open)($message)['title']);
 
     // And nothing readable stayed behind in the part the system draws.
     $aps = $message['apns']['payload']['aps'];
@@ -380,9 +314,9 @@ test('an ios handset with no key is not sent to', function () {
     // for as long as it was sent plaintext. A silent downgrade would
     // mean caller-adjacent text going through Google in the clear for
     // as long as nobody noticed, and nobody would.
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
 
-    $this->assertFalse($transport->deliver(alert(), device('ios')));
+    $this->assertFalse($transport->deliver(alert(), device('ios', publicKey: '')));
     $this->assertSame([], $this->sent, 'nothing may go to a handset that cannot be encrypted for');
 });
 
@@ -391,129 +325,99 @@ test('an android handset with no key is not sent to', function () {
     // a handset quietly receiving readable text through Google for as
     // long as nobody notices — and nobody would, because everything
     // would keep working. Refusing is loud, and re-enrolling fixes it.
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
 
-    $this->assertFalse($transport->deliver(alert(), device('android')));
+    $this->assertFalse($transport->deliver(alert(), device('android', publicKey: '')));
     $this->assertSame([], $this->sent, 'nothing may go to a handset that cannot be encrypted for');
 });
 
-test('an unusable key is also a refusal', function () {
+test('an unusable key is also a refusal', function (string $publicKey) {
     // Same outcome for the same reason: this handset cannot be sent to
     // in the only form it should be sent to.
-    $device = device('android');
-    $this->devices->payloadKeys[$device->id] = 'not-a-32-byte-key';
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
 
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
-
-    $this->assertFalse($transport->deliver(alert(), $device));
+    $this->assertFalse($transport->deliver(alert(), device(publicKey: $publicKey)));
     $this->assertSame([], $this->sent);
-});
-
-test('the encrypted message stays inside fcms size cap', function () {
-    // The worst case AlertRequest allows, in full: title 200, body
-    // 1000, reference 64 and 2000 bytes of payload. Uncompressed that
-    // seals to 4616 bytes and would be rejected by FCM, which is why
-    // PayloadCipher gzips first. If this ever stops fitting, either
-    // the caps have moved or the compression has gone.
-    //
-    // Random hex rather than repeated characters, deliberately. A
-    // worst case built from `str_repeat` compresses to almost
-    // nothing and would keep passing long after the real margin had
-    // gone; this is content the gzip cannot help with.
-    $device = device('android');
-    $this->devices->payloadKeys[$device->id] = base64_encode(random_bytes(32));
-
-    $alert = alert(
-        title: bin2hex(random_bytes(100)),
-        body: bin2hex(random_bytes(500)),
-        payload: ['area' => bin2hex(random_bytes(1000))],
-    );
-
-    $sealed = ($this->sealedFor)(($this->deliver)($alert, $device));
-
-    // Key included: FCM's limit is on the data block as a whole, so
-    // the ten characters of `ciphertext` come out of the same budget
-    // the payload does. Measuring the blob alone would pass a message
-    // that FCM rejects.
-    $this->assertLessThan(
-        4096,
-        strlen('ciphertext') + strlen($sealed),
-        'the sealed payload and its key together must fit an FCM message',
-    );
-});
-
-test('a payload too large to push is refused rather than sent', function () {
-    // Not reachable through AlertRequest, whose caps put the worst
-    // case at a quarter of the limit. The guard exists because those
-    // caps live in a different file and nothing but this connects
-    // them — and because failing inside FCM would mean an alert that
-    // was accepted and then quietly never arrived.
-    $device = device('android');
-    $this->devices->payloadKeys[$device->id] = base64_encode(random_bytes(32));
-
-    // Incompressible, so it survives the gzip at roughly full size.
-    $alert = alert(payload: ['blob' => bin2hex(random_bytes(6000))]);
-
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
-
-    $this->assertFalse($transport->deliver($alert, $device));
-    $this->assertSame([], $this->sent);
-});
+})->with([
+    'not a key'                   => ['not a key'],
+    'a retired payload key'       => [base64_encode(str_repeat('k', 32))],
+    'the right length, not a key' => [base64_encode(str_repeat(chr(255), 1216))],
+]);
 
 /**
- * The refusal counts the data key, not just the sealed value.
- *
- * FCM's limit is on the data block as a whole, so the ten characters
- * of `ciphertext` come out of the same 4096 the payload does. A guard
- * that measured only the value would accept a message ten bytes over
- * and leave FCM to reject it — which is the failure it exists to
- * prevent, and it would take a payload within ten bytes of the limit
- * to notice.
- *
- * Rather than pin a byte count that gzip's output length would make
- * brittle, this finds the largest payload the transport will actually
- * send and checks what that costs in FCM's own accounting. If the key
- * stopped being counted, the largest accepted message would come to
- * 4106 and this would fail.
+ * The largest alert AlertRequest lets through, in text gzip can do little
+ * with: a worst case of repeated characters compresses to almost nothing, and
+ * would pass long after the real margin had gone.
  */
-test('the refusal counts the data key as well as the value', function () {
-    $device = device('android');
-    $this->devices->payloadKeys[$device->id] = base64_encode(random_bytes(32));
-
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
-
-    // Incompressible, so payload length and sealed length move
-    // together and the search below has something monotonic to bite
-    // on. Deliberately past AlertRequest's own 2000-byte cap: this
-    // guard exists for the case those caps do not cover.
-    $largest = null;
-    $low = 2_000;
-    $high = 8_000;
-
-    while ($low <= $high) {
-        $mid = intdiv($low + $high, 2);
-        $this->sent = [];
-
-        $alert = alert(payload: ['blob' => substr(bin2hex(random_bytes($mid)), 0, $mid)]);
-
-        if ($transport->deliver($alert, $device)) {
-            $largest = $this->sent[0]['data']['ciphertext'];
-            $low = $mid + 1;
-        } else {
-            $high = $mid - 1;
+test('the largest alert fits a push', function (int $first, int $last) {
+    // $length bytes of it, or just under.
+    $text = static function (int $length) use ($first, $last): string {
+        $text = '';
+        while (strlen($text) < $length) {
+            $text .= mb_chr(random_int($first, $last));
         }
+
+        return mb_strcut($text, 0, $length);
+    };
+
+    $payload = [];
+    for ($i = 0; $i < 100; $i++) {
+        $payload[$text(12)] = $text(20);
     }
 
-    $this->assertIsString($largest, 'some payload in this range must still be deliverable');
+    $request = AlertRequest::fromArray([
+        'kind'      => $text(500),
+        'source'    => $text(500),
+        'title'     => $text(5000),
+        'body'      => $text(5000),
+        'reference' => $text(500),
+        'level'     => Alert::LEVEL_YELLOW,
+        'payload'   => $payload,
+    ]);
+    $this->assertInstanceOf(AlertRequest::class, $request);
+    $this->assertGreaterThan(AlertRequest::BODY_MAX - 4, strlen($request->body));
+    $this->assertGreaterThan(5, count($request->payload));
+
+    $message = ($this->deliver)(new Alert(
+        id: PHP_INT_MAX,
+        kind: $request->kind,
+        source: $request->source,
+        priority: $request->priority,
+        title: $request->title,
+        body: $request->body,
+        reference: $request->reference,
+        payload: $request->payload,
+        targetEmail: '',
+        createdAt: time(),
+        expiresAt: time() + 900,
+        level: $request->level,
+        response: $request->response,
+        messageUuid: $request->messageUuid,
+    ), device('ios'));
+
+    // Both stop at 4096; FCM adds keys of its own to what APNs gets.
+    $this->assertLessThanOrEqual(4096, strlen(implode('', array_keys($message['data'])) . implode('', $message['data'])));
     $this->assertLessThanOrEqual(
-        4096,
-        strlen('ciphertext') + strlen($largest),
-        'the largest message this will send must fit FCM, key included',
+        4096 - 256,
+        strlen((string) json_encode($message['apns']['payload'], JSON_UNESCAPED_SLASHES)),
     );
+})->with([
+    'random letters and symbols' => [0x40, 0x7e],
+    'random Chinese characters'  => [0x4e00, 0x9fff],
+]);
+
+test('an alert too large to push is refused rather than sent', function () {
+    // Not reachable through AlertRequest, whose caps are what the test above
+    // is about. Failing inside FCM or APNs instead would mean an alert that
+    // was accepted and then quietly never arrived.
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
+
+    $this->assertFalse($transport->deliver(alert(payload: ['blob' => bin2hex(random_bytes(6000))]), device()));
+    $this->assertSame([], $this->sent);
 });
 
 test('supports a configured mobile handset', function () {
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
 
     $this->assertTrue($transport->supports(device('android')));
     $this->assertTrue($transport->supports(device('ios')));
@@ -531,13 +435,13 @@ dataset('unsupportedPlatforms', function (): array {
 
 test('desktop heads are declined and poll instead', function (string $platform) {
     // They enrol happily and simply never claim this transport.
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
 
     $this->assertFalse($transport->supports(device($platform)));
 })->with('unsupportedPlatforms');
 
 test('a device without push is declined', function () {
-    $transport = new FcmTransport(($this->client)(), configuredSettings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), configuredSettings());
 
     $this->assertFalse($transport->supports(device('android', Device::PUSH_NONE)));
 });
@@ -545,13 +449,13 @@ test('a device without push is declined', function () {
 test('nothing is supported until fcm is configured', function () {
     // An empty service account is a supported state, not a broken
     // one — handsets poll as well as listen.
-    $transport = new FcmTransport(($this->client)(), new Settings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), new Settings());
 
     $this->assertFalse($transport->supports(device('android')));
 });
 
 test('deliver declines without a service account', function () {
-    $transport = new FcmTransport(($this->client)(), new Settings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(), new Settings());
 
     $this->assertFalse($transport->deliver(alert(), device('ios')));
     $this->assertSame([], $this->sent);
@@ -560,7 +464,7 @@ test('deliver declines without a service account', function () {
 test('deliver reports a failed send rather than throwing', function () {
     // The alert is already stored; a push that did not land must not
     // stop the dispatcher reaching the other handsets in the list.
-    $transport = new FcmTransport(($this->client)(500), configuredSettings(), $this->devices);
+    $transport = new FcmTransport(($this->client)(500), configuredSettings());
 
     $this->assertFalse($transport->deliver(alert(), device('ios')));
 });
@@ -608,7 +512,6 @@ test('the data block is entirely strings', function () {
     // FCM's data block is a string→string map and silently rejects
     // anything else — the worst failure mode available here.
     $device = device('ios');
-    $key = ($this->keyFor)($device);
 
     // One delivery, read two ways — deliver() asserts a single message
     // went, so a second call here would fail on that rather than on
@@ -622,7 +525,7 @@ test('the data block is entirely strings', function () {
 
     // And inside the envelope, where the same rule applies for the
     // same reason: it is rebuilt into a data map on the handset.
-    foreach (($this->open)(($this->sealedFor)($message), $key) as $name => $value) {
+    foreach (($this->open)($message) as $name => $value) {
         $this->assertIsString($name);
         $this->assertIsString($value, "sealed.{$name} must be a string");
     }
@@ -738,22 +641,16 @@ test('the apns payload names the sound because nothing else can', function () {
     $this->assertSame('MONITOR_ALERT', $aps['category']);
 });
 
-test('the sealed blob travels in the apns payload and nothing else does', function () {
+test('the envelope travels in the apns payload and nothing else does', function () {
     // iOS hands the app everything except `aps` when it is opened from
     // a notification, so the payload has to appear beside the aps
     // dictionary as well as in the data block — and the extension
     // reads it from exactly there.
-    //
-    // This assertion used to say the opposite: that a full plaintext
-    // copy of the alert was repeated under a `reach` key. That copy
-    // was the last readable path, and removing it is the point of the
-    // change this test now guards.
     $message = ($this->deliver)(alert(), device('ios'));
     $payload = $message['apns']['payload'];
 
-    $this->assertSame(['aps', 'ciphertext'], array_keys($payload));
-    $this->assertSame($message['data']['ciphertext'], $payload['ciphertext']);
-    $this->assertArrayNotHasKey('reach', $payload, 'the plaintext copy must not come back');
+    $this->assertSame(['aps', 'v', 'c', 'p'], array_keys($payload));
+    $this->assertSame($message['data'], array_diff_key($payload, ['aps' => true]));
 });
 
 test('critical is off by default even for an urgent alert', function () {
@@ -802,7 +699,7 @@ test('a settings change takes effect without a restart', function () {
     // The account is parsed on each call rather than cached, so an
     // admin pasting a key file does not have to wait for anything.
     $settings = new Settings();
-    $transport = new FcmTransport(($this->client)(), $settings, $this->devices);
+    $transport = new FcmTransport(($this->client)(), $settings);
     $this->assertFalse($transport->supports(device()));
 
     $settings->setFcmServiceAccount(accountJson());

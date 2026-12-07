@@ -51,8 +51,6 @@ final class ErrorAlertSender
      */
     private const TTL_SECONDS = 86400;
 
-    private const BODY_MAX = 1000;
-
     protected static function logChannel(): string
     {
         return 'monitor';
@@ -151,7 +149,7 @@ final class ErrorAlertSender
         // so a cut measured in characters would lose the location off the
         // end of a message with multi-byte text in it.
         $ellipsis = '…';
-        $room = self::BODY_MAX - strlen($tail);
+        $room = AlertRequest::BODY_MAX - strlen($tail);
         $message = trim($error->message);
         if (strlen($message) > $room) {
             $message = rtrim((string) mb_strcut($message, 0, max(0, $room - strlen($ellipsis)), 'UTF-8')) . $ellipsis;

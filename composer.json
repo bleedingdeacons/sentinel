@@ -21,6 +21,10 @@
         },
         {
             "type": "vcs",
+            "url": "https://github.com/bleedingdeacons/principle"
+        },
+        {
+            "type": "vcs",
             "url": "https://github.com/bleedingdeacons/wp-mocks"
         }
     ],
@@ -30,6 +34,7 @@
         "ext-mbstring": "*",
         "ext-openssl": "*",
         "bleedingdeacons/guardian": "^1.0",
+        "bleedingdeacons/principle": "^1.0",
         "bleedingdeacons/warden": "^1.3"
     },
     "require-dev": {

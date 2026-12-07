@@ -14,6 +14,7 @@ use Sentinel\Monitor\Alerts\AlertApi;
 use Sentinel\Monitor\Alerts\AlertContactRepository;
 use Sentinel\Monitor\Alerts\AlertReplyRepository;
 use Sentinel\Monitor\Alerts\AlertRepository;
+use Sentinel\Monitor\Alerts\AlertRequest;
 use Sentinel\Monitor\Alerts\MessageUuid;
 use Sentinel\Monitor\Alerts\RecipientResolver;
 use Sentinel\Monitor\Core\RateLimiter;
@@ -81,7 +82,7 @@ final class AlertController
     private const MAX_PER_POLL = 20;
 
     /** Longest a reply may be. Matches the alert body it is dispatched as. */
-    private const REPLY_MAX = 1000;
+    private const REPLY_MAX = AlertRequest::BODY_MAX;
 
     /** How long an alert raised from a handset stays live. */
     private const SEND_TTL = 3600;
@@ -889,7 +890,7 @@ final class AlertController
         self::logWarning('Handset reported it could not read an alert', [
             'device'    => $device->id,
             'responder' => $device->memberEmail,
-            'remedy'    => 'The responder should sign in again to be issued a new key.',
+            'remedy'    => 'The responder should sign in again, which registers a new key.',
         ]);
 
         return new WP_REST_Response(null, 204);

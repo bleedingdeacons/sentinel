@@ -36,9 +36,10 @@ define('SENTINEL_VERSION', $sentinel_plugin_data['Version']);
 define('SENTINEL_PLUGIN_DIR', $sentinel_plugin_dir);
 define('SENTINEL_PLUGIN_URL', $sentinel_plugin_url);
 
-// Composer's autoloader, when present. It supplies the Guardian library, which
-// the Monitor module signs handsets in with; the production build ships it in
-// vendor/. Nothing outside the Monitor module needs it.
+// Composer's autoloader, when present. It supplies the Guardian and Principle
+// libraries, which the Monitor module signs handsets in and seals alerts with,
+// and Warden, which holds the MCP server's keys. The production build ships
+// them in vendor/.
 $sentinel_autoloader = SENTINEL_PLUGIN_DIR . 'vendor/autoload.php';
 if (file_exists($sentinel_autoloader)) {
     require_once $sentinel_autoloader;

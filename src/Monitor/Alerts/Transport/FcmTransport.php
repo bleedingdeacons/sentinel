@@ -12,10 +12,12 @@ use Sentinel\Monitor\Alerts\Alert;
 use Sentinel\Monitor\Alerts\Fcm\FcmClient;
 use Sentinel\Monitor\Alerts\Fcm\ServiceAccount;
 use Sentinel\Monitor\Core\Settings;
-use Sentinel\Monitor\Alerts\PayloadCipher;
 use Sentinel\Logger\HasLogger;
 use Sentinel\Monitor\Devices\Device;
-use Sentinel\Monitor\Devices\DeviceRepository;
+use Principle\EnvelopeSealer;
+use Principle\Purpose;
+use Principle\SealingException;
+use Principle\XWingPublicKey;
 
 /**
  * Delivers alerts through Firebase Cloud Messaging.
@@ -132,29 +134,12 @@ final class FcmTransport implements AlertTransport
     private const IOS_PLACEHOLDER_BODY = 'Open Monitor for the details.';
 
     /**
-     * The single data key an encrypted push carries.
-     *
-     * A constant because it is counted as well as written — see
-     * {@see FCM_DATA_BYTES} — and a budget computed from a different
-     * spelling than the one sent would be a budget that is quietly
-     * wrong.
+     * The most an APNs payload may be, which is also FCM's limit on `data`.
      */
-    private const CIPHERTEXT_KEY = 'ciphertext';
+    private const PUSH_BYTES = 4096;
 
-    /**
-     * What FCM allows in a data message.
-     *
-     * <b>Keys count towards it, not just values.</b> The limit is on the
-     * data block as a whole, so the ten characters of
-     * {@see CIPHERTEXT_KEY} come out of the same 4096 the payload does.
-     * Measuring the blob alone would let a payload 4090 bytes long pass
-     * a check it fails at FCM by six.
-     *
-     * What is not counted is the JSON syntax around them — the braces,
-     * quotes and colon — because the limit is on the data, not on its
-     * encoding.
-     */
-    private const FCM_DATA_BYTES = 4096;
+    /** Room for the `gcm.*` and `google.*` keys FCM adds to an APNs payload. */
+    private const FCM_APNS_BYTES = 256;
 
     protected static function logChannel(): string
     {
@@ -164,7 +149,7 @@ final class FcmTransport implements AlertTransport
     public function __construct(
         private readonly FcmClient $client,
         private readonly Settings $settings,
-        private readonly DeviceRepository $devices,
+        private readonly EnvelopeSealer $sealer = new EnvelopeSealer(),
     ) {
     }
 
@@ -215,6 +200,17 @@ final class FcmTransport implements AlertTransport
 
         $ttlSeconds = max(1, $alert->expiresAt - time());
 
+        // The envelope is placed in the APNs payload explicitly rather than
+        // left to FCM's merging of the top-level `data` block. Both routes
+        // land it in the same userInfo dictionary the extension reads, and
+        // saying it here means the shape does not depend on a behaviour of
+        // FCM's that is documented but not ours.
+        $apnsPayload = ['aps' => $this->aps($alert)] + $data;
+
+        if (!$this->fits($apnsPayload, $alert, $device)) {
+            return null;
+        }
+
         return [
             'token' => $device->pushToken,
             // Top-level data only. See the class docblock: adding a
@@ -231,124 +227,92 @@ final class FcmTransport implements AlertTransport
                     'apns-push-type'  => 'alert',
                     'apns-expiration' => (string) $alert->expiresAt,
                 ],
-                // The sealed blob is placed in the APNs payload
-                // explicitly rather than left to FCM's merging of the
-                // top-level `data` block. Both routes land it in the
-                // same userInfo dictionary the extension reads, and
-                // saying it here means the shape does not depend on a
-                // behaviour of FCM's that is documented but not ours.
-                //
-                // `+` keeps the left operand on a collision, so `aps`
-                // cannot be displaced by a data key called `aps`.
-                'payload' => ['aps' => $this->aps($alert)] + $data,
+                'payload' => $apnsPayload,
             ],
         ];
     }
 
     /**
-     * The data block for one handset.
+     * The data block for one handset: Principle's envelope, as `v`, `c` and
+     * `p`, and nothing beside it, on both platforms.
      *
-     * <b>One field.</b> `ciphertext`, and nothing beside it, on both
-     * platforms. Everything the handset needs — the alert id it will
-     * acknowledge against, the kind so a removal notice never reaches
-     * the alarm, the priority, the channel and sound it builds the
-     * notification from, and whatever the raising plugin attached — is
-     * inside the blob. The handset holds one key and opens one thing; it
-     * needs nothing readable first.
+     * Everything the handset needs is inside: the alert id it will
+     * acknowledge against, the kind so a removal notice never reaches the
+     * alarm, the priority, the channel and sound it builds the notification
+     * from, and whatever the raising plugin attached. "An alert names nobody"
+     * is a convention {@see \Sentinel\Monitor\Alerts\AlertRequest} cannot
+     * enforce, since it cannot read meaning, so nothing is left readable.
      *
-     * The rule this replaces was "an alert names nobody", which
-     * {@see \Sentinel\Monitor\Alerts\AlertRequest} enforces by capping and
-     * stripping rather than by reading meaning. Encrypting the lot
-     * removes the question instead of policing it.
+     * <b>A handset that cannot be sealed for is not sent to.</b> Null rather
+     * than a plaintext fallback: a silent downgrade would send
+     * caller-adjacent text through Google in the clear for as long as nobody
+     * noticed, and nobody would, because everything keeps working. A refusal
+     * is logged as an error, so it shows on the Sentinel dashboard, and the
+     * responder signing in again fixes it.
      *
-     * <b>iOS used to be exempt, and is not any more.</b> An iOS lock
-     * screen is rendered by the system from the `aps` dictionary before
-     * the app sees anything, so ciphertext alone would once have put
-     * base64 in front of whoever was stood near the phone. Monitor now
-     * ships a Notification Service Extension, which `mutable-content: 1`
-     * launches: it opens the blob and rewrites the title and body before
-     * the lock screen is drawn. What travels in `aps` is a placeholder
-     * naming nobody — see {@see IOS_PLACEHOLDER_TITLE}.
-     *
-     * That closed the last plaintext path. It also means an iOS handset
-     * is refused on the same terms as an Android one, below, where
-     * before it would have been sent to regardless.
-     *
-     * <b>A handset that cannot be encrypted for is not sent to.</b>
-     * Null rather than a plaintext fallback, and the refusal is
-     * logged as an error so it surfaces on the Sentinel dashboard rather
-     * than only in a file nobody opens.
-     *
-     * This is a deliberate reversal of the obvious instinct, which is
-     * that a degraded alert beats no alert. The reasoning against it: a
-     * silent downgrade means a handset quietly receiving caller-adjacent
-     * text in the clear through Google for as long as nobody notices,
-     * and nobody would, because everything keeps working. A refusal is
-     * loud, appears on the dashboard, and is fixed by the responder
-     * signing in again — which is a minute's work and the same recovery
-     * as a lost token. Monitor refuses from its own side too: on Android a
-     * push with no `ciphertext` is ignored outright, and on iOS the
-     * extension says on the lock screen that the handset should sign in
-     * again rather than showing nothing.
-     *
-     * @return array<string, string>|null
+     * @return array{v: string, c: string, p: string}|null
      */
     private function dataFor(Alert $alert, Device $device): ?array
     {
-        $key = $this->devices->payloadKeyFor($device->id);
-        if ($key === '') {
-            self::logError('Handset has no payload key; alert not sent', [
+        $key = XWingPublicKey::tryParse($device->publicKey);
+        if ($key === null) {
+            self::logError('Handset has no usable key; alert not sent', [
                 'device'    => $device->id,
                 'responder' => $device->memberEmail,
                 'alert'     => $alert->id,
-                'remedy'    => 'The responder should sign in again to be issued one.',
+                'remedy'    => 'The responder should sign in again, which registers one.',
             ]);
 
             return null;
         }
 
-        $sealed = PayloadCipher::seal($this->data($alert), $key);
-        if ($sealed === '') {
-            // The same outcome for the same reason: this handset cannot be
-            // sent to in the only form it should be sent to. A key that
-            // will not seal is a key that has been corrupted in storage,
-            // and re-enrolling replaces it.
-            self::logError('Handset payload key could not be used; alert not sent', [
+        try {
+            $envelope = $this->sealer->seal($this->data($alert), $key, Purpose::MONITOR_ALERT);
+        } catch (SealingException $e) {
+            self::logError('Alert could not be sealed; alert not sent', [
                 'device'    => $device->id,
                 'responder' => $device->memberEmail,
                 'alert'     => $alert->id,
-                'remedy'    => 'The responder should sign in again to be issued a new key.',
+                'reason'    => $e->getMessage(),
             ]);
 
             return null;
         }
 
-        $bytes = strlen(self::CIPHERTEXT_KEY) + strlen($sealed);
+        return ['v' => (string) $envelope['v'], 'c' => $envelope['c'], 'p' => $envelope['p']];
+    }
 
-        if ($bytes > self::FCM_DATA_BYTES) {
-            // Refused here rather than left to fail inside FCM, and for
-            // the same reason as the two above: it becomes an error on
-            // the dashboard instead of an alert that was accepted and
-            // then quietly never arrived.
-            //
-            // Should not be reachable. AlertRequest's caps put the worst
-            // case it will accept at about a quarter of this once
-            // compressed — see PayloadCipher. It exists because those two
-            // sets of numbers live in different files and nothing but
-            // this connects them.
-            self::logError('Alert payload is too large to push; alert not sent', [
-                'device'    => $device->id,
-                'responder' => $device->memberEmail,
-                'alert'     => $alert->id,
-                'bytes'     => $bytes,
-                'limit'     => self::FCM_DATA_BYTES,
-                'remedy'    => 'The raising plugin is sending more than an alert is meant to carry.',
-            ]);
+    /**
+     * Whether a push is small enough to be delivered.
+     *
+     * Only the APNs payload is measured. It holds everything FCM's `data`
+     * does and more, so if it fits, both do.
+     *
+     * AlertRequest's caps mean this should always be so. It is checked so
+     * that an alert which is somehow too large is an error on the dashboard
+     * rather than one that quietly never arrives.
+     *
+     * @param array<string, mixed> $apnsPayload
+     */
+    private function fits(array $apnsPayload, Alert $alert, Device $device): bool
+    {
+        $bytes = strlen((string) wp_json_encode($apnsPayload, JSON_UNESCAPED_SLASHES));
+        $limit = self::PUSH_BYTES - self::FCM_APNS_BYTES;
 
-            return null;
+        if ($bytes <= $limit) {
+            return true;
         }
 
-        return [self::CIPHERTEXT_KEY => $sealed];
+        self::logError('Alert is too large to push; alert not sent', [
+            'device'    => $device->id,
+            'responder' => $device->memberEmail,
+            'alert'     => $alert->id,
+            'bytes'     => $bytes,
+            'limit'     => $limit,
+            'remedy'    => 'The raising plugin is sending more than an alert is meant to carry.',
+        ]);
+
+        return false;
     }
 
     /**

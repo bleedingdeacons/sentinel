@@ -11,6 +11,7 @@ use Sentinel\Monitor\Auth\DeviceRedirectValidator;
 use Sentinel\Monitor\Auth\DeviceTokenMinter;
 use Sentinel\Monitor\Auth\PasswordAuthenticator;
 use Guardian\ProviderRegistry;
+use Principle\Testing\TestDevice;
 use Sentinel\Monitor\Auth\StateStore;
 use Guardian\VerifiedIdentity;
 use Sentinel\Monitor\Core\RateLimiter;
@@ -92,6 +93,7 @@ beforeEach(function () {
             'label'         => '',
             'push_provider' => '',
             'push_token'    => '',
+            'public_key'    => TestDevice::generate()->publicKey()->toBase64(),
         ]);
     };
 

@@ -84,6 +84,12 @@ final class Device
          * after the site.
          */
         public readonly bool $errorAlerts = false,
+        /**
+         * The X-Wing public key alerts are sealed to, in base64, or '' for a
+         * handset that enrolled before there was one. The handset keeps the
+         * private half, so nothing here can open an alert.
+         */
+        public readonly string $publicKey = '',
     ) {
     }
 
@@ -104,6 +110,7 @@ final class Device
             $this->keyFaultAt,
             $this->lockScreen,
             $errorAlerts,
+            $this->publicKey,
         );
     }
 
