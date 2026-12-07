@@ -79,16 +79,21 @@ use WP_Error;
 final class AlertRequest
 {
     /**
-     * Widths chosen to fit the columns in
-     * {@see WpdbAlertRepository::install()} and to leave the combined
-     * push payload well inside FCM's 4KB limit.
+     * Widths, in bytes, chosen to fit the columns in
+     * {@see WpdbAlertRepository::install()} and so that an alert with all of
+     * them full still fits a push, however little it compresses. Both FCM
+     * and APNs stop at 4KB, and over a third of that is the envelope's own
+     * key. FcmTransportTest seals that worst case.
      */
     private const KIND_MAX = 32;
     private const SOURCE_MAX = 64;
     private const TITLE_MAX = 200;
-    private const BODY_MAX = 1000;
+    public const BODY_MAX = 700;
     private const REFERENCE_MAX = 64;
-    private const PAYLOAD_MAX_BYTES = 2000;
+    private const PAYLOAD_MAX_BYTES = 400;
+
+    /** What JSON puts around each payload entry: four quotes, a colon and a comma. */
+    private const PAYLOAD_ENTRY_BYTES = 6;
 
     /**
      * Widths for the two classifying fields. Both are read against a
@@ -296,7 +301,7 @@ final class AlertRequest
             // Stop at the budget rather than truncating the map's last
             // entry to a fragment — a half-written value is worse than an
             // absent one for a caller reading it back.
-            $bytes += strlen($key) + strlen($stringValue);
+            $bytes += strlen($key) + strlen($stringValue) + self::PAYLOAD_ENTRY_BYTES;
             if ($bytes > self::PAYLOAD_MAX_BYTES) {
                 break;
             }

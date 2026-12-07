@@ -20,6 +20,7 @@ use Sentinel\Monitor\Devices\CurrentDevice;
 use Sentinel\Monitor\Devices\Device;
 use Sentinel\Monitor\Devices\DeviceRepository;
 use Sentinel\Monitor\Devices\ResponderGate;
+use Principle\XWingPublicKey;
 use RuntimeException;
 use Scrutiny\Audit\Interfaces\AuditLogger;
 use Unity\Members\Interfaces\Member;
@@ -67,9 +68,9 @@ use function rest_url;
  * Routes:
  *
  *   GET  /sentinel/v1/auth/device/start?provider=&redirect_uri=
- *   POST /sentinel/v1/auth/device/exchange   { code, label, platform, ... }
- *   POST /sentinel/v1/auth/device/firebase   { id_token, label, platform, ... }
- *   POST /sentinel/v1/auth/device/password   { email, password, label, platform, ... }
+ *   POST /sentinel/v1/auth/device/exchange   { code, label, platform, public_key, ... }
+ *   POST /sentinel/v1/auth/device/firebase   { id_token, label, platform, public_key, ... }
+ *   POST /sentinel/v1/auth/device/password   { email, password, label, platform, public_key, ... }
  *   POST /sentinel/v1/auth/device/push      { push_provider, push_token,
  *                                          lock_screen? }                [Bearer]
  *   GET  /sentinel/v1/auth/device/session                                    [Bearer]
@@ -267,8 +268,11 @@ final class DeviceAuthController
     }
 
     /**
-     * Argument spec shared by the two enrolment endpoints, merged with
+     * Argument spec shared by the enrolment endpoints, merged with
      * whatever identifies the caller on that path.
+     *
+     * public_key is not marked required, so that a Monitor too old to send
+     * one is told to update rather than that a parameter is missing.
      *
      * @param array<string, array<string, mixed>> $extra
      * @return array<string, array<string, mixed>>
@@ -298,6 +302,11 @@ final class DeviceAuthController
                 'required'          => false,
                 'default'           => '',
                 'sanitize_callback' => 'sanitize_text_field',
+            ],
+            'public_key' => [
+                'type'     => 'string',
+                'required' => false,
+                'default'  => '',
             ],
         ];
     }
@@ -593,6 +602,15 @@ final class DeviceAuthController
             );
         }
 
+        $publicKey = XWingPublicKey::tryParse((string) $request->get_param('public_key'));
+        if ($publicKey === null) {
+            return new WP_Error(
+                'sentinel_bad_public_key',
+                'This version of Monitor is too old to sign in. Please update it and try again.',
+                ['status' => 400],
+            );
+        }
+
         $pushProvider = $this->normalisePushProvider((string) $request->get_param('push_provider'));
         $pushToken    = $this->cap((string) $request->get_param('push_token'), self::PUSH_TOKEN_MAX_BYTES);
         if ($pushProvider === Device::PUSH_NONE) {
@@ -613,14 +631,6 @@ final class DeviceAuthController
         // the responder is told sign-in failed and can try again, instead
         // of being handed a token that 401s on its next use and sends them
         // round the sign-in loop with no explanation.
-        // The secret alert payloads will be encrypted to. Minted here
-        // beside the bearer token because they are the same kind of
-        // thing — credentials this handset gets once, at enrolment — and
-        // one place that mints them is easier to reason about than two.
-        // 32 bytes because that is an AES-256 key; base64 so it survives
-        // JSON and a string column.
-        $payloadKey = base64_encode(random_bytes(32));
-
         try {
             $device = $this->devices->create(
                 $this->minter->hash($token),
@@ -631,7 +641,7 @@ final class DeviceAuthController
                 $pushProvider,
                 $pushToken,
                 $now,
-                $payloadKey,
+                $publicKey->toBase64(),
             );
         } catch (RuntimeException $e) {
             self::logError('Handset enrolment failed', [
@@ -654,12 +664,10 @@ final class DeviceAuthController
             'Monitor device enrolled via ' . $provider,
         );
 
-        // The only time either secret is ever emitted. The handset stores
-        // both and cannot ask for them again; losing them means enrolling
-        // afresh, which is the same recovery either way.
+        // The only time the token is ever emitted. The handset stores it and
+        // cannot ask for it again; losing it means enrolling afresh.
         return new WP_REST_Response([
             'token'         => $token,
-            'payload_key'   => $payloadKey,
             'device_id'     => $device->id,
             'responder'     => $member->getAnonymousName(),
             'platform'      => $platform,

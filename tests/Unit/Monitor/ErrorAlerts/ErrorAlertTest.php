@@ -294,7 +294,7 @@ test('a long message is cut to fit and keeps its location', function () {
     ErrorAlertListener::deliver(5000);
 
     $body = $this->alerts->alerts[0]->body;
-    $this->assertLessThanOrEqual(1000, strlen($body));
+    $this->assertLessThanOrEqual(700, strlen($body));
     $this->assertStringEndsWith("…\nplugins/unity/a.php:3", $body);
 });
 

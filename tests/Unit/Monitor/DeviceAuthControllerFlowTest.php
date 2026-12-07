@@ -11,6 +11,7 @@ use Sentinel\Monitor\Auth\DeviceRedirectValidator;
 use Sentinel\Monitor\Auth\DeviceTokenMinter;
 use Sentinel\Monitor\Auth\PasswordAuthenticator;
 use Guardian\ProviderRegistry;
+use Principle\Testing\TestDevice;
 use Sentinel\Monitor\Auth\StateStore;
 use Guardian\VerifiedIdentity;
 use Sentinel\Monitor\Core\RateLimiter;
@@ -108,6 +109,7 @@ beforeEach(function () {
             'label'         => '',
             'push_provider' => '',
             'push_token'    => '',
+            'public_key'    => TestDevice::generate()->publicKey()->toBase64(),
         ]);
     };
 
@@ -298,82 +300,45 @@ test('password enrols a certified responder', function () {
     $this->assertCount(1, $this->devices->devices);
 });
 
-test('enrolment issues a payload key beside the token', function () {
-    // The secret alert payloads will be encrypted to. Emitted once,
-    // like the token: a handset that loses it enrols afresh, because
-    // there is no way to ask for it again.
+test('the handset key alerts are sealed to is stored, and no secret comes back', function () {
     $this->credentials->seedPassword('responder@example.com', 'correct horse battery');
     $controller = ($this->controller)(($this->certified)('responder@example.com'));
+    $publicKey = TestDevice::generate()->publicKey()->toBase64();
 
     $result = $controller->password(($this->request)([
-        'email'    => 'responder@example.com',
-        'password' => 'correct horse battery',
-        'platform' => 'android',
-        'label'    => 'Pixel 8',
+        'email'      => 'responder@example.com',
+        'password'   => 'correct horse battery',
+        'platform'   => 'android',
+        'public_key' => $publicKey,
     ]));
 
     $this->assertInstanceOf(WP_REST_Response::class, $result);
-
-    $data = $result->get_data();
-    $key = $data['payload_key'];
-
-    $this->assertIsString($key);
-    $this->assertNotSame('', $key);
-    $this->assertNotSame($data['token'], $key, 'the two credentials must be independent');
-
-    // 32 bytes, base64. Anything shorter is not an AES-256 key.
-    $raw = base64_decode($key, true);
-    $this->assertIsString($raw);
-    $this->assertSame(32, strlen($raw));
-});
-
-test('every enrolment gets its own payload key', function () {
-    // A key shared between handsets would mean one lost phone reads
-    // every other responder's alerts.
-    $this->credentials->seedPassword('responder@example.com', 'correct horse battery');
-    $controller = ($this->controller)(($this->certified)('responder@example.com'));
-
-    $first = $controller->password(($this->request)([
-        'email'    => 'responder@example.com',
-        'password' => 'correct horse battery',
-        'platform' => 'android',
-        'label'    => 'One',
-    ]));
-    $second = $controller->password(($this->request)([
-        'email'    => 'responder@example.com',
-        'password' => 'correct horse battery',
-        'platform' => 'android',
-        'label'    => 'Two',
-    ]));
-
-    $this->assertInstanceOf(WP_REST_Response::class, $first);
-    $this->assertInstanceOf(WP_REST_Response::class, $second);
-    $this->assertNotSame(
-        $first->get_data()['payload_key'],
-        $second->get_data()['payload_key'],
-    );
-});
-
-test('the issued payload key is the one stored against the device', function () {
-    $this->credentials->seedPassword('responder@example.com', 'correct horse battery');
-    $controller = ($this->controller)(($this->certified)('responder@example.com'));
-
-    $result = $controller->password(($this->request)([
-        'email'    => 'responder@example.com',
-        'password' => 'correct horse battery',
-        'platform' => 'android',
-        'label'    => 'Pixel 8',
-    ]));
-
-    $this->assertInstanceOf(WP_REST_Response::class, $result);
-
-    $device = $this->devices->devices[0];
-
+    $this->assertSame($publicKey, $this->devices->devices[0]->publicKey);
     $this->assertSame(
-        $result->get_data()['payload_key'],
-        $this->devices->payloadKeyFor($device->id),
+        ['token', 'device_id', 'responder', 'platform', 'push_provider'],
+        array_keys($result->get_data()),
     );
 });
+
+test('a handset without a usable key is told to update, and not enrolled', function (string $publicKey) {
+    $this->credentials->seedPassword('responder@example.com', 'correct horse battery');
+    $controller = ($this->controller)(($this->certified)('responder@example.com'));
+
+    $result = $controller->password(($this->request)([
+        'email'      => 'responder@example.com',
+        'password'   => 'correct horse battery',
+        'platform'   => 'android',
+        'public_key' => $publicKey,
+    ]));
+
+    $this->assertInstanceOf(WP_Error::class, $result);
+    $this->assertSame('sentinel_bad_public_key', $result->get_error_code());
+    $this->assertSame([], $this->devices->devices);
+})->with([
+    'none, from an old Monitor' => [''],
+    'not a key'                 => ['not a key'],
+    'a key of the wrong length' => [base64_encode(str_repeat('k', 32))],
+]);
 
 test('password enrolment is audited', function () {
     // A device token is a long-lived credential over personal data,

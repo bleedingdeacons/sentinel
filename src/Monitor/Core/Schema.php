@@ -47,8 +47,10 @@ final class Schema
      *     alerts, acknowledgements, contacts and replies), under new names,
      *     plus devices.error_alerts, the opt-in for alerts raised when an
      *     error is logged.
+     * 2 — devices.public_key, which alerts are sealed to, in place of
+     *     devices.payload_key.
      */
-    public const VERSION = 1;
+    public const VERSION = 2;
 
     public const OPTION = 'sentinel_monitor_schema_version';
 

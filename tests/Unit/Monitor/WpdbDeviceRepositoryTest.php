@@ -223,23 +223,32 @@ test('list puts live handsets first then newest', function () {
     );
 });
 
-test('install creates the payload key column', function () {
+test('install creates the public key column', function () {
     $db = new WpdbStub();
+    $db->nextVar = null;
 
     WpdbDeviceRepository::install($db);
 
     $sql = implode("\n", array_map('strval', $GLOBALS['sentinel_test_dbdelta']));
 
-    $this->assertStringContainsString('payload_key', $sql);
+    $this->assertStringContainsString('public_key TEXT', $sql);
+    $this->assertStringNotContainsString('payload_key', $sql);
+    $this->assertStringNotContainsString('DROP COLUMN', implode("\n", $db->queries));
 });
 
-test('create never stores the payload key in the clear', function () {
-    // The column exists so a database dump on its own yields nothing
-    // usable. Writing the key as given would defeat the whole point.
+test('install drops the payload keys an older version kept', function () {
     $db = new WpdbStub();
-    $repo = new WpdbDeviceRepository($db);
+    $db->nextVar = 'payload_key';
 
-    $repo->create(
+    WpdbDeviceRepository::install($db);
+
+    $this->assertContains('ALTER TABLE wp_sentinel_monitor_devices DROP COLUMN payload_key', $db->queries);
+});
+
+test('create stores the public key and hands it back on the device', function () {
+    $db = new WpdbStub();
+
+    $device = (new WpdbDeviceRepository($db))->create(
         str_repeat('a', 64),
         'jo@example.test',
         7,
@@ -248,70 +257,28 @@ test('create never stores the payload key in the clear', function () {
         Device::PUSH_FCM,
         'fcm-token',
         1_700_000_000,
-        'the-secret-key',
+        'the-public-key',
     );
 
-    $this->assertCount(1, $db->inserted);
-    $stored = $db->inserted[0]['data']['payload_key'];
-
-    $this->assertIsString($stored);
-    $this->assertNotSame('', $stored);
-    $this->assertStringNotContainsString('the-secret-key', $stored);
+    $this->assertSame('the-public-key', $db->inserted[0]['data']['public_key']);
+    $this->assertSame('the-public-key', $device->publicKey);
 });
 
-test('create with no payload key stores nothing', function () {
-    // Rather than an encrypted empty string, which would be
-    // indistinguishable from a real key to everything downstream.
+test('a device reads its public key back, or none if it enrolled before there was one', function (?string $stored, string $expected) {
     $db = new WpdbStub();
-    $repo = new WpdbDeviceRepository($db);
+    $db->nextRow = [
+        'id' => 7, 'member_email' => 'jo@example.test', 'member_id' => 7, 'label' => 'Pixel 8',
+        'platform' => 'android', 'push_provider' => 'fcm', 'push_token' => 'fcm-token',
+        'created_at' => 1_700_000_000, 'last_seen_at' => 1_700_000_000, 'revoked_at' => null,
+        'public_key' => $stored,
+    ];
 
-    $repo->create(
-        str_repeat('a', 64),
-        'jo@example.test',
-        7,
-        'Pixel 8',
-        'android',
-        Device::PUSH_FCM,
-        'fcm-token',
-        1_700_000_000,
-    );
-
-    $this->assertSame('', $db->inserted[0]['data']['payload_key']);
-});
-
-test('payload key for reads back what create wrote', function () {
-    // The round trip through the column, which is what proves the
-    // width is sufficient and the domain matches on both sides.
-    $db = new WpdbStub();
-    $repo = new WpdbDeviceRepository($db);
-
-    $repo->create(
-        str_repeat('a', 64),
-        'jo@example.test',
-        7,
-        'Pixel 8',
-        'android',
-        Device::PUSH_FCM,
-        'fcm-token',
-        1_700_000_000,
-        'the-secret-key',
-    );
-
-    $stored = $db->inserted[0]['data']['payload_key'];
-    $this->assertIsString($stored);
-    $this->assertLessThanOrEqual(255, strlen($stored), 'must fit the column');
-
-    $db->nextVar = $stored;
-
-    $this->assertSame('the-secret-key', $repo->payloadKeyFor(7));
-});
-
-test('payload key for is empty for a handset enrolled before the column', function () {
-    $db = new WpdbStub();
-    $db->nextVar = '';
-
-    $this->assertSame('', (new WpdbDeviceRepository($db))->payloadKeyFor(7));
-});
+    $this->assertSame($expected, (new WpdbDeviceRepository($db))->findById(7)?->publicKey);
+    $this->assertStringContainsString('public_key', $db->queries[0]);
+})->with([
+    'a key'  => ['the-public-key', 'the-public-key'],
+    'no key' => [null, ''],
+]);
 
 test('list orders by a requested column', function () {
     $db = new WpdbStub();

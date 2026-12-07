@@ -10,6 +10,7 @@ if (!defined('ABSPATH')) {
 
 use Sentinel\Monitor\Alerts\Alert;
 use Sentinel\Monitor\Alerts\AlertApi;
+use Sentinel\Monitor\Alerts\AlertRequest;
 use Sentinel\Monitor\Alerts\MessageUuid;
 use Sentinel\Monitor\Alerts\RecipientResolver;
 use Sentinel\Monitor\Core\Capabilities;
@@ -221,7 +222,7 @@ final class SendMessagePage
                                       name="sentinel_monitor_body"
                                       rows="3"
                                       class="large-text"
-                                      maxlength="1000"></textarea>
+                                      maxlength="<?php echo esc_attr((string) AlertRequest::BODY_MAX); ?>"></textarea>
                             <p class="description">Optional. Shown under the subject when the handset expands the notification.</p>
                         </td>
                     </tr>

@@ -192,6 +192,7 @@ test('the member deleted handler revokes through the repository init resolved', 
 test('a member deleted without the member attached is ignored', function () {
     Plugin::init(monitorContainer());
     $wpdb = $GLOBALS['wpdb'];
+    $wpdb->queries = [];
 
     $this->actionCallbacks('unity/member_deleted')[0](123);
 

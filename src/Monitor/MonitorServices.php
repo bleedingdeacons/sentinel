@@ -84,7 +84,6 @@ final class MonitorServices
         return self::$fcmTransport ??= new FcmTransport(
             self::fcmClient(),
             self::settings(),
-            self::devices(),
         );
     }
 

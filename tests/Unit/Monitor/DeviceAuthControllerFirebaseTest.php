@@ -8,6 +8,7 @@ use BleedingDeacons\WpMocks\WpState;
 use Guardian\Firebase\FirebaseIdTokenVerifier;
 use Guardian\Jwt\JwtVerifier;
 use Guardian\ProviderRegistry;
+use Principle\Testing\TestDevice;
 use Scrutiny\Testing\Doubles\SpyAuditLogger;
 use Sentinel\Monitor\Auth\DeviceCodeStore;
 use Sentinel\Monitor\Auth\DeviceRedirectValidator;
@@ -133,6 +134,7 @@ beforeEach(function () {
         'label'         => 'Pixel',
         'push_provider' => 'fcm',
         'push_token'    => 'fcm-token',
+        'public_key'    => TestDevice::generate()->publicKey()->toBase64(),
     ]);
 
     $_SERVER['REMOTE_ADDR'] = '198.51.100.7';
@@ -169,7 +171,7 @@ test('a certified responder is enrolled from a native Google sign-in', function 
     $this->assertInstanceOf(WP_REST_Response::class, $result);
     $this->assertSame(201, $result->get_status());
     $this->assertNotSame('', $result->get_data()['token']);
-    $this->assertNotSame('', $result->get_data()['payload_key']);
+    $this->assertArrayNotHasKey('payload_key', $result->get_data());
     $this->assertSame('fcm', $result->get_data()['push_provider']);
     $this->assertCount(1, $this->devices->devices);
     $this->assertSame([FirebaseIdTokenVerifier::JWKS_URL], $this->fetched);
