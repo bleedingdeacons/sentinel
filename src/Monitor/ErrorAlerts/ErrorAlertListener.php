@@ -42,7 +42,8 @@ use Throwable;
  * one's included. The logger announces the fatal just before that exit, so
  * {@see onFatal()} delivers there and then rather than waiting for a shutdown
  * that will not come, and leaves the response alone so WordPress's error page
- * still renders.
+ * still renders. An uncaught exception becomes a fatal once the logger has
+ * recorded it, so {@see onUncaughtException()} does the same.
  *
  * Stands down with the rest of the module under SENTINEL_MONITOR_KILL, and
  * stays silent until the Monitor tables exist.
@@ -85,6 +86,7 @@ final class ErrorAlertListener
 
         add_action('sentinel_logger_after_write', [self::class, 'onLog'], 10, 3);
         add_action('sentinel_logger_fatal', [self::class, 'onFatal'], 10, 3);
+        add_action('sentinel_logger_uncaught_exception', [self::class, 'onUncaughtException'], 10, 0);
 
         add_action('shutdown', [self::class, 'onShutdown'], PHP_INT_MAX, 0);
         register_shutdown_function([self::class, 'onShutdown']);
@@ -147,6 +149,16 @@ final class ErrorAlertListener
     public static function onFatal($level, $message, $context = []): void
     {
         self::onLog($level, $message, $context);
+        self::send(time(), false);
+    }
+
+    /**
+     * Send everything queued now, because the request is dying on an uncaught
+     * exception. The exception was logged like any other entry, so onLog()
+     * has queued it already and there is nothing to add here.
+     */
+    public static function onUncaughtException(): void
+    {
         self::send(time(), false);
     }
 
