@@ -133,13 +133,14 @@ test('a fatal, as the logger announces it, is queued like any error', function (
     $this->assertStringNotContainsString('/home/site', $alert->body);
 });
 
-test('the listener is hung on both logger hooks', function () {
-    $this->captureActions(['sentinel_logger_after_write', 'sentinel_logger_fatal']);
+test('the listener is hung on every logger hook', function () {
+    $this->captureActions(['sentinel_logger_after_write', 'sentinel_logger_fatal', 'sentinel_logger_uncaught_exception']);
 
     ErrorAlertListener::register();
 
     $this->assertCount(1, $this->actionCallbacks('sentinel_logger_after_write'));
     $this->assertCount(1, $this->actionCallbacks('sentinel_logger_fatal'));
+    $this->assertCount(1, $this->actionCallbacks('sentinel_logger_uncaught_exception'));
 });
 
 // --- delivery ---------------------------------------------------------
@@ -423,6 +424,19 @@ test('a fatal is sent at once, without waiting for a shutdown that will not come
     $this->assertCount(2, $this->alerts->alerts);
     $this->assertSame([], ErrorAlertListener::queued());
     $this->assertSame(Alert::LEVEL_RED, $this->alerts->alerts[1]->level);
+});
+
+test('an uncaught exception is sent at once, and only once', function () {
+    ErrorAlertListener::onLog('critical', 'Uncaught exception: boom', ['_channel' => 'php']);
+
+    ErrorAlertListener::onUncaughtException();
+
+    $this->assertCount(1, $this->alerts->alerts);
+    $this->assertSame([], ErrorAlertListener::queued());
+
+    // Should a shutdown come after all, there is nothing left for it to send.
+    ErrorAlertListener::deliver(time());
+    $this->assertCount(1, $this->alerts->alerts);
 });
 
 test('shortening a timeout takes effect for an error already held back', function () {

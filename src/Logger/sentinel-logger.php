@@ -509,40 +509,81 @@ final class Sentinel_Logger
 
     // ── Shutdown Handler ──
 
-    /** Set once the fatal this request died on has been recorded. */
+    /** Set once the error this request died on has been recorded. */
     private bool $fatalCaptured = false;
 
     /**
-     * Flush any remaining buffered entries and capture fatal errors.
+     * Capture fatal errors and flush any remaining buffered entries.
      */
     public function handleShutdown(): void
     {
-        // 1. Flush remaining buffer.
+        // 1. Capture fatal errors. First, because anything PHP raises while
+        //    flushing would replace the fatal in error_get_last().
+        $this->captureFatal();
+
+        // 2. Flush remaining buffer.
+        $this->flush();
+    }
+
+    /**
+     * Record the uncaught exception this request is dying on.
+     *
+     * Marks the crash as recorded: the exception handler rethrows, which makes
+     * the same exception a PHP fatal, and captureFatal() must not write it a
+     * second time.
+     */
+    public function captureException(Throwable $e): void
+    {
+        wp_log('php')->critical(
+            'Uncaught exception: {message}',
+            [
+                'message' => $e->getMessage(),
+                'file'    => $e->getFile(),
+                'line'    => $e->getLine(),
+                'trace'   => $e->getTraceAsString(),
+            ]
+        );
+
+        // Flush immediately — the process may terminate after this.
         $this->flush();
 
-        // 2. Capture fatal errors.
-        $this->captureFatal();
+        $this->fatalCaptured = true;
+
+        /**
+         * Action: an uncaught exception was recorded, and the request is about
+         * to die on it. The entry itself has already been through
+         * sentinel_logger_after_write; this says not to wait for shutdown,
+         * which WordPress's fatal error handler usually exits before.
+         *
+         * @param Throwable $e The exception.
+         */
+        do_action('sentinel_logger_uncaught_exception', $e);
     }
 
     /**
      * Record the fatal error this request died on, once.
      *
-     * Called from handleShutdown() and, before that, from the wp_die()
-     * wrapper below. The second call is the one that usually matters.
+     * Called from handleShutdown() and, before that, from the hooks at the
+     * foot of this file. Those are the calls that usually matter.
      * WordPress's own fatal error handler is registered at shutdown before
      * this logger exists, and it ends in wp_die(), which exits, and an exit
      * inside a shutdown function cancels every shutdown function after it,
      * this logger's included. So with WordPress's handler enabled (the
      * default) a fatal used to leave only the wp_die() entry behind and
      * never itself.
+     *
+     * @param array{type: int, message: string, file: string, line: int}|null $error
+     *     The error, from a caller that has it. Null reads error_get_last(),
+     *     which is only right until PHP raises anything else: a deprecation
+     *     notice from the object cache is enough to replace the fatal there.
      */
-    public function captureFatal(): void
+    public function captureFatal(?array $error = null): void
     {
         if ($this->fatalCaptured) {
             return;
         }
 
-        $error = error_get_last();
+        $error ??= error_get_last();
         if ($error === null) {
             return;
         }
@@ -575,7 +616,7 @@ final class Sentinel_Logger
             ? round($memory / 1024) . ' KB'
             : round($memory / 1048576, 1) . ' MB';
 
-        // Direct insert — buffer is already flushed, keep this immediate.
+        // Direct insert — keep this immediate, whatever is still buffered.
         $wpdb->insert(
             self::tableName(),
             [
@@ -888,7 +929,8 @@ if ( ! function_exists( 'wp_journal' ) ) {
 // Each handler chains to the previously registered handler (if any) so that
 // other plugins' error handlers (debugging tools, error trackers) are not
 // displaced. The exception handler delegates to the previous handler after
-// logging, preserving WordPress's own handling.
+// logging or, with none, rethrows, so that PHP's error log and WordPress's
+// fatal error handler (its error page and recovery email) still see the crash.
 //
 // Controlled by SENTINEL_CAPTURE_ERRORS (constant or filter):
 //   - true  (default): Sentinel registers its error/exception/wp_die handlers
@@ -963,25 +1005,19 @@ if ($sentinel_capture_errors) {
     // ── Exception handler ───────────────────────────────────────────────
     //
     // Captures the previous handler and delegates to it after logging.
-    // If no previous handler exists, the exception will terminate the
-    // process (PHP's default behaviour for uncaught exceptions).
+    // If no previous handler exists, the exception is rethrown, so PHP
+    // treats it as uncaught just as it would without Sentinel.
 
     $sentinel_previous_exception_handler = set_exception_handler(null);
     restore_exception_handler();
 
     set_exception_handler(function (Throwable $e) use ($sentinel_previous_exception_handler) {
-        wp_log('php')->critical(
-            'Uncaught exception: {message}',
-            [
-                'message' => $e->getMessage(),
-                'file'    => $e->getFile(),
-                'line'    => $e->getLine(),
-                'trace'   => $e->getTraceAsString(),
-            ]
-        );
-
-        // Flush immediately — the process may terminate after this
-        wp_log_flush();
+        try {
+            Sentinel_Logger::instance()->captureException($e);
+        } catch (Throwable) {
+            // Whatever stopped it being logged must not hide the exception
+            // the request is really dying on.
+        }
 
         // Chain to the previous exception handler
         if ($sentinel_previous_exception_handler !== null) {
@@ -989,10 +1025,40 @@ if ($sentinel_capture_errors) {
             return;
         }
 
-        // No previous handler — PHP's default behaviour is to terminate,
-        // which will happen naturally when this handler returns for an
-        // uncaught exception (PHP 8.0+ re-throws internally).
+        // No previous handler. Returning would tell PHP the exception had
+        // been dealt with: nothing in PHP's error log, and no fatal for
+        // WordPress to show its error page or send its recovery email about.
+        //
+        // PHP unsets the handler while it runs, so this cannot come back
+        // here. Do not call restore_exception_handler() first: that puts
+        // this handler back, and the rethrow loops.
+        throw $e;
     });
+
+    // ── Fatal errors ────────────────────────────────────────────────────
+    //
+    // WordPress's fatal error handler passes this filter the fatal it read
+    // before doing anything else, so nothing raised since can have replaced
+    // it, and runs it for every kind of request. wp_die(), next, usually
+    // exits, so flush what the request logged on its way here too.
+
+    add_filter('wp_php_error_message', function ($message, $error = null) {
+        $logger = Sentinel_Logger::instance();
+        $logger->captureFatal(is_array($error) ? $error : null);
+        $logger->flush();
+
+        return $message;
+    }, 10, 2);
+
+    // That filter belongs to the error page, which WordPress leaves out once
+    // a front-end page has begun to print. Then the shutdown action is next,
+    // so take the fatal ahead of the other callbacks on it. The error is read
+    // before instance(), whose first call reads options.
+
+    add_action('shutdown', function (): void {
+        $error = error_get_last();
+        Sentinel_Logger::instance()->captureFatal($error);
+    }, PHP_INT_MIN, 0);
 
     // ── wp_die() handler ────────────────────────────────────────────────
     //
@@ -1004,11 +1070,13 @@ if ($sentinel_capture_errors) {
     add_filter('wp_die_handler', function ($handler) {
         return function ($message, $title = '', $args = []) use ($handler) {
 
-            // When this wp_die() is WordPress's fatal error page, the fatal
-            // has to be recorded now: the exit below cancels the shutdown
-            // handler that would otherwise record it. A no-op for every
-            // other wp_die(), which has no fatal pending.
-            Sentinel_Logger::instance()->captureFatal();
+            // When this wp_die() is a fatal error page that did not come
+            // through wp_php_error_message above (a php-error.php drop-in's,
+            // say), the fatal has to be recorded now: the exit below cancels
+            // the shutdown handler that would otherwise record it. A no-op
+            // for every other wp_die(), which has no fatal pending.
+            $error = error_get_last();
+            Sentinel_Logger::instance()->captureFatal($error);
 
             wp_log('wp')->critical(
                 'wp_die: {message}',
