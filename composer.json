@@ -17,6 +17,10 @@
         },
         {
             "type": "vcs",
+            "url": "https://github.com/bleedingdeacons/scribe"
+        },
+        {
+            "type": "vcs",
             "url": "https://github.com/bleedingdeacons/guardian"
         },
         {
@@ -38,6 +42,7 @@
         "bleedingdeacons/warden": "^1.3"
     },
     "require-dev": {
+        "bleedingdeacons/scribe": "^1.0",
         "bleedingdeacons/wp-mocks": "^3.0",
         "mockery/mockery": "^1.4",
         "pestphp/pest": "^5.2",
