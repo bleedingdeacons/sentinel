@@ -918,6 +918,90 @@ if ( ! function_exists( 'wp_journal' ) ) {
     }
 }
 
+// ─── Scribe ─────────────────────────────────────────────────────────────────
+//
+// The suite's plugins log through Scribe, a small library each of them ships,
+// and Scribe writes to whichever logger is attached to it. This attaches
+// Sentinel's, as the default: a logger attached with LoggerRegistry::bind() is
+// used in its place.
+//
+// Done from here rather than from the Sentinel plugin so that it happens as
+// early as it can, and still happens while Sentinel is deactivated, as logging
+// through wp_log() does. Scribe is not there yet when this file runs, because
+// it arrives with the first plugin that ships it. So each plugin that loads is
+// a chance to look.
+
+if ( ! function_exists( 'sentinel_attach_to_scribe' ) ) {
+    /**
+     * Make Sentinel the logger Scribe writes to, once there is a Scribe.
+     */
+    function sentinel_attach_to_scribe(): void
+    {
+        if (!class_exists(\Scribe\LoggerRegistry::class)) {
+            return;
+        }
+
+        remove_action('plugin_loaded', 'sentinel_attach_to_scribe');
+        remove_action('network_plugin_loaded', 'sentinel_attach_to_scribe');
+
+        // Anonymous, because a named class here would be declared as this file
+        // loads, when the interface it implements does not exist.
+        \Scribe\LoggerRegistry::bindDefault(new class implements \Scribe\LoggerProvider {
+            public function channel(string $name): \Scribe\Logger
+            {
+                return new class (wp_log($name)) implements \Scribe\Logger {
+                    public function __construct(private readonly Sentinel_Log_Channel $channel)
+                    {
+                    }
+
+                    public function emergency(string $message, array $context = []): void
+                    {
+                        $this->channel->emergency($message, $context);
+                    }
+
+                    public function alert(string $message, array $context = []): void
+                    {
+                        $this->channel->alert($message, $context);
+                    }
+
+                    public function critical(string $message, array $context = []): void
+                    {
+                        $this->channel->critical($message, $context);
+                    }
+
+                    public function error(string $message, array $context = []): void
+                    {
+                        $this->channel->error($message, $context);
+                    }
+
+                    public function warning(string $message, array $context = []): void
+                    {
+                        $this->channel->warning($message, $context);
+                    }
+
+                    public function notice(string $message, array $context = []): void
+                    {
+                        $this->channel->notice($message, $context);
+                    }
+
+                    public function info(string $message, array $context = []): void
+                    {
+                        $this->channel->info($message, $context);
+                    }
+
+                    public function debug(string $message, array $context = []): void
+                    {
+                        $this->channel->debug($message, $context);
+                    }
+                };
+            }
+        });
+    }
+}
+
+add_action('network_plugin_loaded', 'sentinel_attach_to_scribe');
+add_action('plugin_loaded', 'sentinel_attach_to_scribe');
+
 // ─── PHP Error, Exception, and wp_die Handlers ─────────────────────────────
 //
 // These handlers capture PHP warnings/notices/deprecation, uncaught exceptions,

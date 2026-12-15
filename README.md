@@ -140,6 +140,8 @@ Key configuration constants for `wp-config.php`:
 | `SENTINEL_LOG_MAX_ROWS` | `10000` | Max rows kept (oldest pruned automatically) |
 | `SENTINEL_LOG_BUFFER_SIZE` | `50` | Entries buffered in memory before auto-flushing to DB |
 
+The suite's plugins write to the log through [Scribe](https://github.com/bleedingdeacons/scribe), a small library each of them ships, so they do not depend on Sentinel. The must-use plugin attaches Sentinel to Scribe as the default logger as soon as the first plugin that ships Scribe has loaded. Like `wp_log()`, this keeps working while Sentinel is deactivated. A logging plugin that attaches itself with `\Scribe\LoggerRegistry::bind()` is used in Sentinel's place.
+
 **WP-CLI commands:**
 
 ```bash
