@@ -9,9 +9,9 @@
  * dbDelta() is defined in this plugin's bootstrap and nowhere else.
  *
  * <b>What this is for, and what it is not.</b> The two list tables on
- * the Monitor devices screen are tested through the page, which renders
- * them for real into an output buffer, so something has to be there to
- * extend. This reproduces the parts of the contract those subclasses
+ * the Monitor devices screen, and the one on the Journal screen, are
+ * tested through the page, which renders them for real into an output
+ * buffer, so something has to be there to extend. This reproduces the parts of the contract those subclasses
  * touch — the column plumbing, the row loop, the placeholder row, the
  * sortable header links and the pagination arguments — closely enough
  * that assertions about the rendered rows mean what they say. It does
@@ -20,7 +20,7 @@
  * it. What the subclasses put *inside* a cell is theirs, and that is
  * what the tests are about.
  *
- * Deliberately not in wp-mocks. One consumer, one screen; it earns a
+ * Deliberately not in wp-mocks. Only Sentinel uses it; it earns a
  * place in the shared package when a second plugin needs it, not
  * before.
  */
