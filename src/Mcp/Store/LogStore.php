@@ -114,19 +114,25 @@ class LogStore
     }
 
     /**
-     * The next entries after an id, oldest first, for reading the whole table
-     * a batch at a time. Keyed on the id and not an offset, which would skip
-     * entries if the logger pruned the oldest ones part-way through.
+     * The entries before an id, newest first, for reading the whole table a
+     * batch at a time. Null starts from the latest. Keyed on the id and not an
+     * offset, which would repeat entries if more were logged part-way through.
      *
      * @return list<object>
      */
-    public function after(int $id, int $limit): array
+    public function before(?int $id, int $limit): array
     {
         global $wpdb;
         $table = $this->escapedTable();
 
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix
-        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE id > %d ORDER BY id ASC LIMIT %d", $id, $limit));
+        $sql = $id === null
+            ? $wpdb->prepare("SELECT * FROM {$table} ORDER BY id DESC LIMIT %d", $limit)
+            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- as above
+            : $wpdb->prepare("SELECT * FROM {$table} WHERE id < %d ORDER BY id DESC LIMIT %d", $id, $limit);
+
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
+        $rows = $wpdb->get_results($sql);
 
         return $this->objects($rows);
     }

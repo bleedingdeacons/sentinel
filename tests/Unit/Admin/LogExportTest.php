@@ -51,11 +51,11 @@ function logExportStore(array $rows, bool $available = true): LogStore
             return $this->available;
         }
 
-        public function after(int $id, int $limit): array
+        public function before(?int $id, int $limit): array
         {
-            $rest = array_filter($this->rows, static fn (object $row): bool => (int) $row->id > $id);
+            $rest = array_filter($this->rows, static fn (object $row): bool => $id === null || (int) $row->id < $id);
 
-            return array_slice(array_values($rest), 0, $limit);
+            return array_slice(array_reverse($rest), 0, $limit);
         }
     };
 }
@@ -97,14 +97,14 @@ describe('line', function () {
 });
 
 describe('write', function () {
-    it('writes every entry across batches, once each and in order', function () {
+    it('writes every entry across batches, once each and latest first', function () {
         $total = LogExport::BATCH * 2 + 1;
         $rows = array_map(static fn (int $id): object => logExportRow(['id' => (string) $id]), range(1, $total));
 
         $text = $this->capture([new LogExport(logExportStore($rows)), 'write']);
 
         preg_match_all('/ id=(\d+) /', $text, $ids);
-        expect($ids[1])->toBe(array_map('strval', range(1, $total)))
+        expect($ids[1])->toBe(array_map('strval', range($total, 1)))
             ->and($text)->toEndWith("# End of log: {$total} entries\n");
     });
 

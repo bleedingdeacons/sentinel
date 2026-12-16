@@ -36,7 +36,7 @@ class LogExport
     }
 
     /**
-     * Echo the whole log, oldest entry first, a batch at a time so a large
+     * Echo the whole log, latest entry first, a batch at a time so a large
      * table never has to fit in memory.
      *
      * The last line says how many entries there were. A file without it was
@@ -49,14 +49,14 @@ class LogExport
         echo self::header();
 
         $count = 0;
-        $lastId = 0;
+        $lastId = null;
 
         if ($this->store->available()) {
             do {
-                $rows = $this->store->after($lastId, self::BATCH);
+                $rows = $this->store->before($lastId, self::BATCH);
                 foreach ($rows as $row) {
                     echo self::line($row) . "\n";
-                    $lastId = max($lastId, (int) self::field($row, 'id'));
+                    $lastId = (int) self::field($row, 'id');
                     $count++;
                 }
             } while (count($rows) === self::BATCH);
@@ -107,7 +107,7 @@ class LogExport
     private static function header(): string
     {
         return '# Sentinel log: ' . self::oneLine(home_url()) . "\n"
-            . '# Exported ' . gmdate('Y-m-d H:i:s') . ", oldest entry first. All times are UTC.\n"
+            . '# Exported ' . gmdate('Y-m-d H:i:s') . ", latest entry first. All times are UTC.\n"
             . "# One entry per line. A line break inside an entry is written as \\n.\n"
             . "# Search for:\n"
             . "#   level=<level> channel=<channel>   one level on one channel\n"
