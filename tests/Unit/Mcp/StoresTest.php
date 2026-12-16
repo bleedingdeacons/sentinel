@@ -78,6 +78,14 @@ describe('LogStore', function () {
             ->and(end($wpdb->queries))->not->toContain('WHERE');
     });
 
+    it('reads the entries after an id, oldest first', function () {
+        global $wpdb;
+        $wpdb->rows = [(object) ['id' => 43]];
+
+        expect((new LogStore())->after(42, 500))->toHaveCount(1)
+            ->and(end($wpdb->queries))->toContain('WHERE id > 42 ORDER BY id ASC LIMIT 500');
+    });
+
     it('summarises by channel and level', function () {
         global $wpdb;
 

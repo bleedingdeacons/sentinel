@@ -90,6 +90,35 @@ describe('clear action guards', function () {
     })->throws(WpDieException::class);
 });
 
+// ── download ──────────────────────────────────────────────────────
+// The success path sends headers and exits, like the clear action's; what it
+// writes is LogExport's, covered in LogExportTest.
+describe('download', function () {
+    it('refuses users without the capability', function () {
+        $this->denyCapability();
+
+        LogViewerPage::handleDownload();
+    })->throws(WpDieException::class);
+
+    it('handles the action its button posts', function () {
+        seedLogViewerTable();
+        LogViewerPage::init();
+
+        $html = $this->capture([LogViewerPage::class, 'renderPage']);
+
+        expect($html)->toContain('admin-post.php')
+            ->toContain('name="action" value="sentinel_download_log"')
+            ->toContain('_sentinel_download_nonce')
+            ->and(has_action('admin_post_sentinel_download_log', [LogViewerPage::class, 'handleDownload']))->not->toBeFalse();
+    });
+
+    it('offers no button when there is nothing to download', function () {
+        $html = $this->capture([LogViewerPage::class, 'renderPage']);
+
+        expect($html)->not->toContain('sentinel_download_log');
+    });
+});
+
 // ── aggregate table rendering ─────────────────────────────────────
 describe('aggregate table', function () {
     it('explains itself when the table is absent', function () {

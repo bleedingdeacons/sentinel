@@ -114,6 +114,24 @@ class LogStore
     }
 
     /**
+     * The next entries after an id, oldest first, for reading the whole table
+     * a batch at a time. Keyed on the id and not an offset, which would skip
+     * entries if the logger pruned the oldest ones part-way through.
+     *
+     * @return list<object>
+     */
+    public function after(int $id, int $limit): array
+    {
+        global $wpdb;
+        $table = $this->escapedTable();
+
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix
+        $rows = $wpdb->get_results($wpdb->prepare("SELECT * FROM {$table} WHERE id > %d ORDER BY id ASC LIMIT %d", $id, $limit));
+
+        return $this->objects($rows);
+    }
+
+    /**
      * One entry by id, or null.
      */
     public function find(int $id): ?object

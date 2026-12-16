@@ -9,6 +9,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+use Sentinel\Mcp\Store\LogStore;
 use Sentinel\Plugin;
 
 use function add_action;
@@ -20,6 +21,7 @@ use function esc_attr;
 use function esc_html;
 use function esc_html__;
 use function esc_url;
+use function nocache_headers;
 use function wp_create_nonce;
 use function wp_enqueue_script;
 use function wp_enqueue_style;
@@ -34,7 +36,8 @@ use function wp_verify_nonce;
  * Registers a WordPress admin page under the Sentinel top-level menu
  * that displays aggregated log entries from the database table. Entries
  * are grouped by channel + level with counts, and the page provides a
- * "Clear Log" action.
+ * "Download" action, which saves every entry as text ({@see LogExport}),
+ * and a "Clear Log" action.
  *
  * Also displays the current logging configuration (defines/filters)
  * and explains how to control logging output.
@@ -47,6 +50,7 @@ class LogViewerPage
     private const CAPABILITY   = 'manage_options';
     private const CLEAR_ACTION = 'sentinel_clear_log';
     private const AJAX_ACTION  = 'sentinel_log_viewer_refresh';
+    private const DOWNLOAD_ACTION = 'sentinel_download_log';
 
     /** @var string The hook suffix returned by add_submenu_page(). */
     private static string $hookSuffix = '';
@@ -60,6 +64,7 @@ class LogViewerPage
         add_action('admin_init', [self::class, 'handleClearAction']);
         add_action('admin_enqueue_scripts', [self::class, 'enqueueAssets']);
         add_action('wp_ajax_' . self::AJAX_ACTION, [self::class, 'ajaxRefresh']);
+        add_action('admin_post_' . self::DOWNLOAD_ACTION, [self::class, 'handleDownload']);
     }
 
     /**
@@ -133,6 +138,37 @@ class LogViewerPage
                 admin_url('admin.php')
             )
         );
+        exit;
+    }
+
+    /**
+     * Send every log entry as a text file.
+     */
+    public static function handleDownload(): void
+    {
+        if (!current_user_can(self::CAPABILITY)) {
+            wp_die(esc_html__('Unauthorized', 'sentinel'));
+        }
+
+        check_admin_referer(self::DOWNLOAD_ACTION, '_sentinel_download_nonce');
+
+        // Flush any buffered entries so the file holds the latest data.
+        if (function_exists('wp_log_flush')) {
+            wp_log_flush();
+        }
+
+        // Drop anything already buffered, which would end up in the file, and
+        // the buffers with it, which would hold the whole export in memory.
+        while (ob_get_level() > 0 && @ob_end_clean()) {
+            continue;
+        }
+
+        nocache_headers();
+        header('Content-Type: text/plain; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        header('Content-Disposition: attachment; filename="' . LogExport::filename() . '"');
+
+        (new LogExport(new LogStore()))->write();
         exit;
     }
 
@@ -407,6 +443,16 @@ class LogViewerPage
                             <?php esc_html_e('Refresh', 'sentinel'); ?>
                         </button>
                         <?php if ($tableExists && $data['total_rows'] > 0) : ?>
+                            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="display: inline;">
+                                <input type="hidden" name="action" value="<?php echo esc_attr(self::DOWNLOAD_ACTION); ?>" />
+                                <?php wp_nonce_field(self::DOWNLOAD_ACTION, '_sentinel_download_nonce'); ?>
+                                <button type="submit"
+                                        class="button"
+                                        title="<?php esc_attr_e('Every log entry as a text file, one entry per line', 'sentinel'); ?>">
+                                    <span class="dashicons dashicons-download"></span>
+                                    <?php esc_html_e('Download', 'sentinel'); ?>
+                                </button>
+                            </form>
                             <form method="post" style="display: inline;">
                                 <?php wp_nonce_field(self::CLEAR_ACTION, '_sentinel_nonce'); ?>
                                 <button type="submit"
