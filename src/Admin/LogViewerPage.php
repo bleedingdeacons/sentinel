@@ -36,7 +36,7 @@ use function wp_verify_nonce;
  * Registers a WordPress admin page under the Sentinel top-level menu
  * that displays aggregated log entries from the database table. Entries
  * are grouped by channel + level with counts, and the page provides a
- * "Download" action, which saves every entry as text ({@see LogExport}),
+ * "Download" action, which saves the entries as text ({@see LogExport}),
  * and a "Clear Log" action.
  *
  * Also displays the current logging configuration (defines/filters)
@@ -142,7 +142,8 @@ class LogViewerPage
     }
 
     /**
-     * Send every log entry as a text file.
+     * Send the log as a text file: every entry, or all but the deprecations
+     * when the form's box is ticked.
      */
     public static function handleDownload(): void
     {
@@ -168,7 +169,7 @@ class LogViewerPage
         header('X-Content-Type-Options: nosniff');
         header('Content-Disposition: attachment; filename="' . LogExport::filename() . '"');
 
-        (new LogExport(new LogStore()))->write();
+        (new LogExport(new LogStore(), isset($_POST['exclude_deprecations'])))->write();
         exit;
     }
 
@@ -443,12 +444,16 @@ class LogViewerPage
                             <?php esc_html_e('Refresh', 'sentinel'); ?>
                         </button>
                         <?php if ($tableExists && $data['total_rows'] > 0) : ?>
-                            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="display: inline;">
+                            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" class="sentinel-download-form">
                                 <input type="hidden" name="action" value="<?php echo esc_attr(self::DOWNLOAD_ACTION); ?>" />
                                 <?php wp_nonce_field(self::DOWNLOAD_ACTION, '_sentinel_download_nonce'); ?>
+                                <label class="sentinel-download-option">
+                                    <input type="checkbox" name="exclude_deprecations" value="1" checked />
+                                    <?php esc_html_e('Exclude deprecations', 'sentinel'); ?>
+                                </label>
                                 <button type="submit"
                                         class="button"
-                                        title="<?php esc_attr_e('Every log entry as a text file, one entry per line', 'sentinel'); ?>">
+                                        title="<?php esc_attr_e('The log as a text file, one entry per line', 'sentinel'); ?>">
                                     <span class="dashicons dashicons-download"></span>
                                     <?php esc_html_e('Download', 'sentinel'); ?>
                                 </button>

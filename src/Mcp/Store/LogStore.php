@@ -22,6 +22,18 @@ if (!defined('ABSPATH')) {
 class LogStore
 {
     /**
+     * How a deprecation's context starts. The logger's error handler stores
+     * deprecations as notices on the php channel, so the PHP error number it
+     * puts first in the context is what tells them apart: E_DEPRECATED and
+     * E_USER_DEPRECATED. The wording does not, since few of PHP's say
+     * "deprecated" in the same place and a real error may mention it.
+     */
+    private const DEPRECATION_CONTEXTS = ['{"errno":8192,%', '{"errno":16384,%'];
+
+    /** Matches a deprecation, given DEPRECATION_CONTEXTS as its parameters. */
+    private const IS_DEPRECATION = "(channel = 'php' AND (context LIKE %s OR context LIKE %s))";
+
+    /**
      * Whether there is a log table to read.
      */
     public function available(): bool
@@ -120,21 +132,43 @@ class LogStore
      *
      * @return list<object>
      */
-    public function before(?int $id, int $limit): array
+    public function before(?int $id, int $limit, bool $excludeDeprecations = false): array
+    {
+        global $wpdb;
+
+        $where = [];
+        $params = [];
+
+        if ($id !== null) {
+            $where[] = 'id < %d';
+            $params[] = $id;
+        }
+
+        if ($excludeDeprecations) {
+            $where[] = 'NOT ' . self::IS_DEPRECATION;
+            array_push($params, ...self::DEPRECATION_CONTEXTS);
+        }
+
+        $table = $this->escapedTable();
+        $whereSql = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
+        $sql = "SELECT * FROM {$table} {$whereSql} ORDER BY id DESC LIMIT %d";
+
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- table name from $wpdb->prefix; placeholders built above
+        $rows = $wpdb->get_results($wpdb->prepare($sql, ...[...$params, $limit]));
+
+        return $this->objects($rows);
+    }
+
+    /**
+     * How many entries are PHP or WordPress deprecations.
+     */
+    public function countDeprecations(): int
     {
         global $wpdb;
         $table = $this->escapedTable();
 
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix
-        $sql = $id === null
-            ? $wpdb->prepare("SELECT * FROM {$table} ORDER BY id DESC LIMIT %d", $limit)
-            // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- as above
-            : $wpdb->prepare("SELECT * FROM {$table} WHERE id < %d ORDER BY id DESC LIMIT %d", $id, $limit);
-
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- prepared above
-        $rows = $wpdb->get_results($sql);
-
-        return $this->objects($rows);
+        return (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE " . self::IS_DEPRECATION, ...self::DEPRECATION_CONTEXTS));
     }
 
     /**

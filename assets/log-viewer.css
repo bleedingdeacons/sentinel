@@ -42,6 +42,18 @@
     background: #fcf0f1 !important;
 }
 
+.sentinel-download-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.sentinel-download-option {
+    font-size: 13px;
+    color: #50575e;
+    white-space: nowrap;
+}
+
 /* Vertically center dashicons inside the action buttons.
    WP's .button is line-height based, and .dashicons has its own font metrics,
    so the icon sits a few pixels off without flex alignment. */

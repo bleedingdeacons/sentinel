@@ -109,6 +109,8 @@ describe('download', function () {
         expect($html)->toContain('admin-post.php')
             ->toContain('name="action" value="sentinel_download_log"')
             ->toContain('_sentinel_download_nonce')
+            ->toContain('name="exclude_deprecations" value="1" checked')
+            ->toContain('Exclude deprecations')
             ->and(has_action('admin_post_sentinel_download_log', [LogViewerPage::class, 'handleDownload']))->not->toBeFalse();
     });
 
