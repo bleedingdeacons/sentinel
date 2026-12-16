@@ -78,12 +78,21 @@ describe('LogStore', function () {
             ->and(end($wpdb->queries))->not->toContain('WHERE');
     });
 
-    it('reads the entries after an id, oldest first', function () {
+    it('reads the entries before an id, newest first', function () {
         global $wpdb;
         $wpdb->rows = [(object) ['id' => 43]];
 
-        expect((new LogStore())->after(42, 500))->toHaveCount(1)
-            ->and(end($wpdb->queries))->toContain('WHERE id > 42 ORDER BY id ASC LIMIT 500');
+        expect((new LogStore())->before(44, 500))->toHaveCount(1)
+            ->and(end($wpdb->queries))->toContain('WHERE id < 44 ORDER BY id DESC LIMIT 500');
+    });
+
+    it('starts from the latest entry when given no id', function () {
+        global $wpdb;
+
+        (new LogStore())->before(null, 500);
+
+        expect(end($wpdb->queries))->toContain('ORDER BY id DESC LIMIT 500')
+            ->and(end($wpdb->queries))->not->toContain('WHERE');
     });
 
     it('summarises by channel and level', function () {
