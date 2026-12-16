@@ -143,13 +143,15 @@ Key configuration constants for `wp-config.php`:
 
 The suite's plugins write to the log through [Scribe](https://github.com/bleedingdeacons/scribe), a small library each of them ships, so they do not depend on Sentinel. The must-use plugin attaches Sentinel to Scribe as the default logger as soon as the first plugin that ships Scribe has loaded. Like `wp_log()`, this keeps working while Sentinel is deactivated. A logging plugin that attaches itself with `\Scribe\LoggerRegistry::bind()` is used in Sentinel's place.
 
-**Sentinel → Logs** groups the entries by channel and level. Its **Download** button saves every entry, latest first, as a text file laid out for searching: one entry per line, with named fields in a fixed order, so an editor's find or `grep` always returns the whole entry.
+**Sentinel → Logs** groups the entries by channel and level. Its **Download** button saves the entries, latest first, as a text file laid out for searching: one entry per line, with named fields in a fixed order, so an editor's find or `grep` always returns the whole entry.
 
 ```
 2026-12-16 09:30:00 level=error channel=unity request=a1b2c3d4 type=AJAX id=12 memory=2MB message=Save failed context={"post":7}
 ```
 
 Searching for `level=error channel=unity` finds one channel's errors, and `request=a1b2c3d4` everything that request logged. Times are UTC, and a line break inside an entry is written as `\n`. The last line gives the number of entries; a file without it was cut short.
+
+**Exclude deprecations**, ticked by default, leaves PHP's and WordPress's deprecations out of the file, and the top of the file says how many. Untick it to download every entry.
 
 **WP-CLI commands:**
 

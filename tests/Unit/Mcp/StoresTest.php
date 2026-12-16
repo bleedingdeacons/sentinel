@@ -95,6 +95,30 @@ describe('LogStore', function () {
             ->and(end($wpdb->queries))->not->toContain('WHERE');
     });
 
+    it('leaves deprecations out by their PHP error number', function () {
+        global $wpdb;
+
+        (new LogStore())->before(44, 500, true);
+
+        expect(end($wpdb->queries))->toContain('WHERE id < 44 AND NOT (channel = \'php\'')
+            ->toContain('context LIKE {"errno":' . E_DEPRECATED . ',% OR context LIKE {"errno":' . E_USER_DEPRECATED . ',%')
+            ->toContain('ORDER BY id DESC LIMIT 500');
+    });
+
+    it('recognises a deprecation as the logger stores it', function () {
+        global $wpdb;
+
+        // The context sentinel-logger.php's error handler builds, encoded as
+        // enqueue() encodes it. The errno must stay first for the LIKE to hold.
+        $context = json_encode(['errno' => E_DEPRECATED, 'file' => '/a.php', 'line' => 1], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $wpdb->varReturn = '7';
+
+        expect((new LogStore())->countDeprecations())->toBe(7)
+            ->and($context)->toStartWith('{"errno":8192,')
+            ->and(end($wpdb->queries))->toContain('{"errno":8192,%')
+            ->and((string) file_get_contents(SENTINEL_PLUGIN_DIR . 'src/Logger/sentinel-logger.php'))->toMatch('/\$errstr,\s+\[\s+\'errno\' => \$errno,/');
+    });
+
     it('summarises by channel and level', function () {
         global $wpdb;
 

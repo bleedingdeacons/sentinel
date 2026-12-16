@@ -51,11 +51,17 @@ function logExportStore(array $rows, bool $available = true): LogStore
             return $this->available;
         }
 
-        public function before(?int $id, int $limit): array
+        public function before(?int $id, int $limit, bool $excludeDeprecations = false): array
         {
-            $rest = array_filter($this->rows, static fn (object $row): bool => $id === null || (int) $row->id < $id);
+            $rest = array_filter($this->rows, static fn (object $row): bool => ($id === null || (int) $row->id < $id)
+                && !($excludeDeprecations && str_starts_with($row->context, '{"errno":8192,')));
 
             return array_slice(array_reverse($rest), 0, $limit);
+        }
+
+        public function countDeprecations(): int
+        {
+            return count($this->rows) - count($this->before(null, PHP_INT_MAX, true));
         }
     };
 }
@@ -121,6 +127,24 @@ describe('write', function () {
         expect($text)->toContain('All times are UTC')
             ->toContain('level=<level> channel=<channel>')
             ->not->toContain('level=error');
+    });
+
+    it('leaves deprecations out when asked, and says how many', function () {
+        $store = logExportStore([
+            logExportRow(['id' => '1', 'channel' => 'php', 'message' => 'Old call', 'context' => '{"errno":8192,"file":"a.php"}']),
+            logExportRow(['id' => '2', 'message' => 'The deprecated endpoint failed']),
+        ]);
+
+        $without = $this->capture([new LogExport($store, true), 'write']);
+        $with = $this->capture([new LogExport($store), 'write']);
+
+        expect($without)->not->toContain('Old call')
+            ->toContain('The deprecated endpoint failed')
+            ->toContain("# Deprecations excluded: 1\n")
+            ->toEndWith("# End of log: 1 entries\n")
+            ->and($with)->toContain('Old call')
+            ->not->toContain('Deprecations excluded')
+            ->toEndWith("# End of log: 2 entries\n");
     });
 
     it('writes an empty log when there is no table', function () {

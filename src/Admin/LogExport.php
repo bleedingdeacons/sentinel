@@ -31,8 +31,14 @@ class LogExport
     /** Entries read from the database at a time. */
     public const BATCH = 500;
 
-    public function __construct(private readonly LogStore $store)
-    {
+    /**
+     * @param bool $excludeDeprecations Leave out PHP's and WordPress's
+     *     deprecations, which can be most of the log. The file says how many.
+     */
+    public function __construct(
+        private readonly LogStore $store,
+        private readonly bool $excludeDeprecations = false
+    ) {
     }
 
     /**
@@ -46,14 +52,16 @@ class LogExport
     {
         global $wpdb;
 
-        echo self::header();
+        $available = $this->store->available();
+
+        echo self::header($this->excludeDeprecations && $available ? $this->store->countDeprecations() : null);
 
         $count = 0;
         $lastId = null;
 
-        if ($this->store->available()) {
+        if ($available) {
             do {
-                $rows = $this->store->before($lastId, self::BATCH);
+                $rows = $this->store->before($lastId, self::BATCH, $this->excludeDeprecations);
                 foreach ($rows as $row) {
                     echo self::line($row) . "\n";
                     $lastId = (int) self::field($row, 'id');
@@ -103,11 +111,15 @@ class LogExport
     /**
      * The notes at the top. The searches are written with placeholders so
      * that they are not themselves found by the searches they describe.
+     *
+     * @param int|null $excluded Deprecations left out, or null when none were
+     *     asked to be.
      */
-    private static function header(): string
+    private static function header(?int $excluded): string
     {
         return '# Sentinel log: ' . self::oneLine(home_url()) . "\n"
             . '# Exported ' . gmdate('Y-m-d H:i:s') . ", latest entry first. All times are UTC.\n"
+            . ($excluded === null ? '' : "# Deprecations excluded: {$excluded}\n")
             . "# One entry per line. A line break inside an entry is written as \\n.\n"
             . "# Search for:\n"
             . "#   level=<level> channel=<channel>   one level on one channel\n"
