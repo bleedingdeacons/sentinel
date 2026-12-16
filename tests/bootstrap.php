@@ -77,8 +77,8 @@ foreach (['Unity' => 'UNITY_PATH', 'Scrutiny' => 'SCRUTINY_PATH'] as $sentinelSi
 }
 
 // WP_List_Table and WP_Role live in wp-admin/includes rather than loaded
-// core, so no shared stub group covers them. The Monitor devices screen
-// renders two list tables for real inside an output buffer, and
+// core, so no shared stub group covers them. The Monitor devices and
+// Journal screens render list tables for real inside an output buffer, and
 // Capabilities grants a capability to a role.
 require_once __DIR__ . '/stubs/class-wp-list-table.php';
 require_once __DIR__ . '/stubs/class-wp-role.php';

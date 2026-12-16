@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Sentinel\Tests\Unit\Admin;
 
 use BleedingDeacons\WpMocks\Exceptions\WpDieException;
+use Sentinel\Admin\JournalListTable;
 use Sentinel\Admin\JournalPage;
 use stdClass;
 
@@ -31,6 +32,21 @@ function seedJournalTable(int $total = 1): void
 
     $wpdb->rows = [$row];
 }
+
+/** The statement that fetched the page of entries. */
+function journalSelect(): string
+{
+    global $wpdb;
+
+    $selects = array_filter($wpdb->queries, fn (string $q): bool => str_contains($q, 'LIMIT'));
+
+    return (string) end($selects);
+}
+
+beforeEach(function () {
+    global $wpdb;
+    $wpdb->queries = [];
+});
 
 afterEach(function () {
     global $wpdb;
@@ -90,17 +106,72 @@ describe('page', function () {
         expect($filtered)->not->toBeEmpty();
     });
 
-    it('pages, newest first, and clamps a page past the end', function () {
-        global $wpdb;
-        seedJournalTable(JournalPage::PER_PAGE * 2 + 1);
+    it('says the channel is empty, not the journal, when the filter matches nothing', function () {
+        seedJournalTable(0);
+        $_GET = ['channel' => 'amber'];
 
-        $data = JournalPage::getPageData('', 99);
+        $html = $this->capture([JournalPage::class, 'renderPage']);
 
-        expect($data['pages'])->toBe(3)
-            ->and($data['page'])->toBe(3);
+        // The filter stays, or there would be no way back to the other channels.
+        expect($html)->toContain('No journal entries on this channel.')
+            ->toContain('All channels');
+    });
 
-        $select = array_values(array_filter($wpdb->queries, fn (string $q): bool => str_contains($q, 'ORDER BY recorded_at DESC')));
-        expect(end($select))->toContain('LIMIT ' . JournalPage::PER_PAGE . ' OFFSET ' . JournalPage::PER_PAGE * 2);
+    it('lists newest first until asked otherwise', function () {
+        seedJournalTable();
+
+        $this->capture([JournalPage::class, 'renderPage']);
+
+        expect(journalSelect())->toContain('ORDER BY recorded_at DESC, id DESC');
+    });
+
+    it('sorts by the requested column', function (array $query, string $orderBy) {
+        seedJournalTable();
+        $_GET = $query;
+
+        $this->capture([JournalPage::class, 'renderPage']);
+
+        expect(journalSelect())->toContain($orderBy);
+    })->with([
+        'oldest first' => [['orderby' => 'recorded', 'order' => 'asc'], 'ORDER BY recorded_at ASC, id ASC'],
+        'channel' => [['orderby' => 'channel', 'order' => 'asc'], 'ORDER BY channel ASC, recorded_at DESC, id DESC'],
+        'channel, reversed' => [['orderby' => 'channel', 'order' => 'desc'], 'ORDER BY channel DESC, recorded_at DESC, id DESC'],
+        'no direction' => [['orderby' => 'channel'], 'ORDER BY channel ASC'],
+        'a column that does not sort' => [['orderby' => 'data', 'order' => 'asc'], 'ORDER BY recorded_at DESC'],
+        'not a string' => [['orderby' => ['channel']], 'ORDER BY recorded_at DESC'],
+    ]);
+
+    it('fetches the requested page and clamps one past the end', function (int $paged, int $offsetPages) {
+        seedJournalTable(JournalListTable::PER_PAGE * 2 + 1);
+        $_GET = ['paged' => (string) $paged];
+
+        $this->capture([JournalPage::class, 'renderPage']);
+
+        expect(journalSelect())
+            ->toContain('LIMIT ' . JournalListTable::PER_PAGE . ' OFFSET ' . JournalListTable::PER_PAGE * $offsetPages);
+    })->with([
+        'second page' => [2, 1],
+        'past the end' => [99, 2],
+    ]);
+
+    it('keeps the filter and sort when jumping to a page', function () {
+        seedJournalTable();
+        $_GET = ['channel' => 'unity', 'orderby' => 'channel', 'order' => 'desc'];
+
+        $html = $this->capture([JournalPage::class, 'renderPage']);
+
+        expect($html)->toContain('<input type="hidden" name="channel" value="unity" />')
+            ->toContain('<input type="hidden" name="orderby" value="channel" />')
+            ->toContain('<input type="hidden" name="order" value="desc" />');
+    });
+
+    it('gives the filter a form of its own, so filtering starts from page one', function () {
+        seedJournalTable();
+
+        $html = $this->capture([JournalPage::class, 'renderPage']);
+
+        expect($html)->toContain('<form id="' . JournalListTable::FILTER_FORM_ID . '" method="get">')
+            ->toContain('name="channel" form="' . JournalListTable::FILTER_FORM_ID . '"');
     });
 });
 

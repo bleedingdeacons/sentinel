@@ -104,6 +104,7 @@ sentinel/
     ├── Plugin.php                   # Initialisation (admin-only)
     ├── Admin/
     │   ├── DashboardWidget.php      # Widget registration, rendering & AJAX endpoint
+    │   ├── JournalListTable.php     # The journal entries, as a WP_List_Table
     │   ├── JournalPage.php          # Sentinel → Journal admin page
     │   ├── LogExport.php            # The log as searchable text, for the Download button
     │   ├── LogViewerPage.php        # Sentinel → Logs admin page
@@ -193,7 +194,7 @@ MyPlugin::journal((object) ['event' => 'shift_swapped']); // or a PHP object (or
 
 Both return the new entry's uuid, or `null` when nothing was recorded — a string that is not valid JSON, a value `json_encode()` refuses, or a failed insert. Neither throws; the reason is logged on the same channel. The `sentinel_journal_recorded` action fires with the id, channel and stored JSON after each write. Like `HasLogger`, a sibling plugin keeps its own copy of the trait in its own namespace.
 
-**Sentinel → Journal** lists entries newest first, 50 to a page, filterable by channel, with each entry's JSON pretty-printed under a disclosure. It is read-only: there is no clear button.
+**Sentinel → Journal** is a standard WordPress admin list: newest first, 50 to a page, sortable by time or channel, filterable by channel, with each entry's JSON pretty-printed under a disclosure. It is read-only: there is no clear button.
 
 ### MCP server
 
