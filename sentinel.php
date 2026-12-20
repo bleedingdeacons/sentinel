@@ -3,8 +3,8 @@
 /**
  * Plugin Name: Sentinel
  * Description: Dashboard displaying the Intergroup plugin(s) status, the suite's shared logger, and the server side of the Monitor app (optional; needs Unity and Scrutiny).
- * Version: 3.20.0
- * Build date: 2026/12/16 03:58:36
+ * Version: 3.21.0
+ * Build date: 2026/12/20 02:10:25
  * Requires at least: 6.0
  * Requires PHP: 8.6
  * GitHub Plugin URI: https://github.com/bleedingdeacons/sentinel
