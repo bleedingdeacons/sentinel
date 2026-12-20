@@ -10,8 +10,8 @@ use Unity\Members\ResponderCertification;
 use Unity\Testing\Doubles\InMemoryMemberRepository;
 
 /**
- * Monitor's eligibility gate: a member with a usable address and a home
- * group.
+ * Monitor's eligibility gate: a verified member with a usable address and a
+ * home group.
  *
  * <b>This used to be much stricter — certified telephone responders and
  * nobody else — and the tests that asserted that are gone rather than
@@ -85,6 +85,13 @@ dataset('uncertifiedStates', function (): array {
         'in training' => [ResponderCertification::InTraining],
         'pending'     => [ResponderCertification::Pending],
     ];
+});
+
+test('refuses a member nobody has verified', function () {
+    // Anyone can become a member by filling in Reach's application form.
+    $gate = gateWith(new MemberStub(personalEmail: 'applicant@example.com', verified: false));
+
+    $this->assertNull($gate->authorisedMember('applicant@example.com'));
 });
 
 test('refuses a member with no home group', function () {
