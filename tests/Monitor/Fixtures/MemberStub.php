@@ -56,6 +56,7 @@ final class MemberStub extends UnityMemberStub
         string $mobileNumber = '',
         string $landlineNumber = '',
         PreferredContact $preferredContact = PreferredContact::Mobile,
+        bool $verified = true,
     ) {
         parent::__construct(
             id: $id,
@@ -73,6 +74,7 @@ final class MemberStub extends UnityMemberStub
             area: $area,
             accepts: $accepts,
             gdprAccepted: true,
+            verified: $verified,
         );
     }
 }

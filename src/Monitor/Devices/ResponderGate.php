@@ -14,8 +14,8 @@ use Unity\Members\Interfaces\MemberRepository;
 /**
  * The single answer to "may this person use Monitor?".
  *
- * <b>A member with an address and a home group, and that is the whole
- * rule.</b> Monitor used to admit certified telephone responders and nobody
+ * <b>A verified member with an address and a home group, and that is the
+ * whole rule.</b> Monitor used to admit certified telephone responders and nobody
  * else; it now admits anybody Unity holds a usable record for. The
  * intergroup decided that the rota is not the only reason to carry the
  * handset — the app sends and receives messages between members, and
@@ -42,6 +42,10 @@ use Unity\Members\Interfaces\MemberRepository;
  * entries leave records with a name and nothing else, and those should
  * not be able to put a handset on the rota.
  *
+ * <b>Why verified.</b> Reach has an application form open to anyone, and it
+ * asks for both of those. Without this, filling it in would be enough to
+ * enrol.
+ *
  * <b>Why this is still its own class.</b> Reach learned the cost of
  * duplicating an eligibility rule: the same check was written out three
  * times across its OAuth and password sign-in paths, and the three
@@ -66,8 +70,8 @@ final class ResponderGate
     /**
      * The member behind an email if they may use Monitor, else null.
      *
-     * Null covers every refusal — no such member, no usable address, no
-     * home group — because the caller returns one indistinguishable
+     * Null covers every refusal — no such member, not verified, no usable
+     * address, no home group — because the caller returns one indistinguishable
      * error for all of them. Nothing about which emails correspond to
      * members should be inferable from a sign-in response.
      */
@@ -87,7 +91,7 @@ final class ResponderGate
     }
 
     /**
-     * Whether a member may carry a handset: Unity knows them, they have
+     * Whether a member may carry a handset: they are verified, they have
      * a usable address, and they have a home group.
      *
      * Kept separate from {@see authorisedMember()} so callers that
@@ -107,7 +111,8 @@ final class ResponderGate
 
         $email = strtolower(trim($member->getPersonalEmail()));
 
-        return $email !== ''
+        return $member->isVerified()
+            && $email !== ''
             && is_email($email) !== false
             && $member->getHomeGroup() > 0;
     }
