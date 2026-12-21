@@ -59,7 +59,7 @@ use function register_rest_route;
  */
 final class OAuthCallbackController
 {
-    public const NAMESPACE = 'sentinel/v1';
+    public const REST_NAMESPACE = 'sentinel/v1';
 
     /**
      * Per-IP cap on the callback, as Reach's whole OAuth surface had. See
@@ -82,7 +82,7 @@ final class OAuthCallbackController
 
     public static function callbackUrl(): string
     {
-        return rest_url(self::NAMESPACE . '/oauth/callback');
+        return rest_url(self::REST_NAMESPACE . '/oauth/callback');
     }
 
     public function register(): void
@@ -93,7 +93,7 @@ final class OAuthCallbackController
     public function registerRoutes(): void
     {
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/oauth/callback',
             [
                 'methods'             => WP_REST_Server::READABLE,

@@ -75,7 +75,7 @@ final class DirectoryController
         return 'monitor';
     }
 
-    public const NAMESPACE = 'sentinel/v1';
+    public const REST_NAMESPACE = 'sentinel/v1';
 
     /**
      * Page size, and its ceiling.
@@ -146,7 +146,7 @@ final class DirectoryController
     public function registerRoutes(): void
     {
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/members',
             [
                 'methods'             => WP_REST_Server::READABLE,
@@ -173,7 +173,7 @@ final class DirectoryController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/members/(?P<id>\d+)/contact',
             [
                 'methods'             => WP_REST_Server::READABLE,
@@ -190,7 +190,7 @@ final class DirectoryController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/committees',
             [
                 'methods'             => WP_REST_Server::READABLE,

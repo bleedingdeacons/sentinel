@@ -89,7 +89,7 @@ final class DeviceAuthController
         return 'monitor';
     }
 
-    public const NAMESPACE = 'sentinel/v1';
+    public const REST_NAMESPACE = 'sentinel/v1';
 
     /** Per-IP enrolment attempts allowed per window, and the window length. */
     private const ENROL_IP_MAX = 30;
@@ -136,7 +136,7 @@ final class DeviceAuthController
     public function registerRoutes(): void
     {
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/start',
             [
                 'methods'             => WP_REST_Server::READABLE,
@@ -161,7 +161,7 @@ final class DeviceAuthController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/exchange',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -178,7 +178,7 @@ final class DeviceAuthController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/firebase',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -194,7 +194,7 @@ final class DeviceAuthController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/password',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -215,7 +215,7 @@ final class DeviceAuthController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/push',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -247,7 +247,7 @@ final class DeviceAuthController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/session',
             [
                 'methods'             => WP_REST_Server::READABLE,
@@ -257,7 +257,7 @@ final class DeviceAuthController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/auth/device/signout',
             [
                 'methods'             => WP_REST_Server::CREATABLE,

@@ -230,7 +230,7 @@ final class Plugin
 
     private static function isMonitorRoute(string $route): bool
     {
-        return str_starts_with(ltrim($route, '/'), OAuthCallbackController::NAMESPACE . '/');
+        return str_starts_with(ltrim($route, '/'), OAuthCallbackController::REST_NAMESPACE . '/');
     }
 
     private static function scheduleAlertPurge(): void

@@ -68,7 +68,7 @@ final class AlertController
         return 'monitor';
     }
 
-    public const NAMESPACE = 'sentinel/v1';
+    public const REST_NAMESPACE = 'sentinel/v1';
 
     /**
      * Most alerts a single poll returns.
@@ -122,7 +122,7 @@ final class AlertController
     public function registerRoutes(): void
     {
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts',
             [
                 'methods'             => WP_REST_Server::READABLE,
@@ -132,7 +132,7 @@ final class AlertController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts/(?P<id>\d+)/contact',
             [
                 'methods'             => WP_REST_Server::READABLE,
@@ -149,7 +149,7 @@ final class AlertController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts/unreadable',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -159,7 +159,7 @@ final class AlertController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts/(?P<id>\d+)/ack',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -180,7 +180,7 @@ final class AlertController
         // collection means, and because the GET beside it is the same
         // resource read the other way round.
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -190,7 +190,7 @@ final class AlertController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts/(?P<id>\d+)/reply',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
@@ -207,7 +207,7 @@ final class AlertController
         );
 
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             '/alerts/(?P<id>\d+)/resend',
             [
                 'methods'             => WP_REST_Server::CREATABLE,
