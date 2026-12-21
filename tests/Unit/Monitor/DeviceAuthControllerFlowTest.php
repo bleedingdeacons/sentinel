@@ -156,7 +156,7 @@ test('every six device routes are declared', function () {
         $this->assertContains('/auth/device/' . $endpoint, $routes);
     }
     foreach (WpState::$restRoutes as $route) {
-        $this->assertSame(DeviceAuthController::NAMESPACE, $route['namespace']);
+        $this->assertSame(DeviceAuthController::REST_NAMESPACE, $route['namespace']);
     }
 });
 

@@ -38,7 +38,7 @@ class McpController
 {
     use HasLogger;
 
-    public const NAMESPACE = 'sentinel/v1';
+    public const REST_NAMESPACE = 'sentinel/v1';
     public const ROUTE = '/mcp';
 
     /** Names this endpoint's buckets in Warden's failure throttle. */
@@ -88,12 +88,12 @@ class McpController
      */
     public static function endpointUrl(): string
     {
-        return rest_url(self::NAMESPACE . self::ROUTE);
+        return rest_url(self::REST_NAMESPACE . self::ROUTE);
     }
 
     public function registerRoutes(): void
     {
-        register_rest_route(self::NAMESPACE, self::ROUTE, [
+        register_rest_route(self::REST_NAMESPACE, self::ROUTE, [
             [
                 'methods' => WpRest::CREATABLE,
                 'callback' => [$this, 'handle'],
@@ -108,7 +108,7 @@ class McpController
             ],
         ]);
 
-        register_rest_route(self::NAMESPACE, self::ROUTE . '/health', [
+        register_rest_route(self::REST_NAMESPACE, self::ROUTE . '/health', [
             'methods' => WpRest::READABLE,
             'callback' => [$this, 'health'],
             'permission_callback' => [$this, 'authenticate'],
@@ -187,7 +187,7 @@ class McpController
     {
         $route = '/' . ltrim($request->get_route(), '/');
 
-        return $route === '/' . self::NAMESPACE . self::ROUTE || str_starts_with($route, '/' . self::NAMESPACE . self::ROUTE . '/');
+        return $route === '/' . self::REST_NAMESPACE . self::ROUTE || str_starts_with($route, '/' . self::REST_NAMESPACE . self::ROUTE . '/');
     }
 
     /**
@@ -233,7 +233,7 @@ class McpController
             return $response;
         }
 
-        if ($request->get_route() === '/' . self::NAMESPACE . self::ROUTE) {
+        if ($request->get_route() === '/' . self::REST_NAMESPACE . self::ROUTE) {
             $response->header('Allow', 'POST');
         }
 
