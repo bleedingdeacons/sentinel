@@ -17,7 +17,7 @@ use Sentinel\Monitor\Core\Capabilities;
 use Sentinel\Monitor\Devices\Device;
 use Sentinel\Monitor\Devices\DeviceRepository;
 use Scrutiny\Privacy\PersonalDataPolicy;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 use WP_Error;
 
 /**
@@ -133,7 +133,7 @@ final class SendMessagePage
     public function __construct(
         private readonly DeviceRepository $devices,
         private readonly AlertApi $alertApi,
-        private readonly MemberRepository $members,
+        private readonly MemberLookup $members,
         private readonly RecipientResolver $recipients,
     ) {
     }

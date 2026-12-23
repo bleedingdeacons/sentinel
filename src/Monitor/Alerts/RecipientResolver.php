@@ -11,7 +11,7 @@ if (!defined('ABSPATH')) {
 use Sentinel\Monitor\Devices\Device;
 use Unity\Committees\Interfaces\Committee;
 use Unity\Committees\Interfaces\CommitteeRepository;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 use Sentinel\Monitor\Devices\DeviceRepository;
 
 /**
@@ -45,7 +45,7 @@ final class RecipientResolver
 {
     public function __construct(
         private readonly DeviceRepository $devices,
-        private readonly MemberRepository $members,
+        private readonly MemberLookup $members,
         private readonly CommitteeRepository $committees,
     ) {
     }
@@ -134,10 +134,13 @@ final class RecipientResolver
 
         $devices = [];
 
-        foreach ($this->members->findAll(['post__in' => $memberIds]) as $member) {
+        // The published members, narrowed here. A search for these IDs would
+        // need Unity's MemberFinder, and an alert must still go out on a site
+        // whose Unity does not have one.
+        foreach ($this->members->findAll() as $member) {
             $email = $member->getPersonalEmail();
 
-            if ($email === '') {
+            if ($email === '' || !in_array($member->getId(), $memberIds, true)) {
                 continue;
             }
 

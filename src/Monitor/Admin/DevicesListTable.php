@@ -10,7 +10,7 @@ if (!defined('ABSPATH')) {
 
 use Sentinel\Monitor\Devices\Device;
 use Sentinel\Monitor\Devices\DeviceRepository;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 use WP_List_Table;
 
 /**
@@ -94,7 +94,7 @@ final class DevicesListTable extends WP_List_Table
 
     public function __construct(
         private readonly DeviceRepository $devices,
-        MemberRepository $members,
+        MemberLookup $members,
         private readonly string $testFormId,
         private readonly bool $canSend = true,
         private readonly bool $canManage = true,

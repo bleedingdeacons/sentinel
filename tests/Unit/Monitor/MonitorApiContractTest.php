@@ -7,6 +7,7 @@ namespace Sentinel\Tests\Monitor;
 use BleedingDeacons\WpMocks\WpState;
 use Guardian\ProviderRegistry;
 use Guardian\VerifiedIdentity;
+use Mockery;
 use Principle\Purpose;
 use Principle\Testing\TestDevice;
 use Scrutiny\Testing\Doubles\SpyAuditLogger;
@@ -38,11 +39,13 @@ use Sentinel\Tests\Monitor\Fixtures\InMemoryAlertReplyRepository;
 use Sentinel\Tests\Monitor\Fixtures\InMemoryAlertRepository;
 use Sentinel\Tests\Monitor\Fixtures\InMemoryDeviceRepository;
 use Sentinel\Tests\Monitor\Fixtures\MemberStub;
+use Unity\Members\Interfaces\MemberFinder;
+use Unity\Members\MemberQuery;
 use Unity\Members\PreferredContact;
 use Unity\Members\ResponderCertification;
 use Unity\Testing\Doubles\GroupStub;
 use Unity\Testing\Doubles\InMemoryCommitteeRepository;
-use Unity\Testing\Doubles\InMemoryGroupRepository;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
 use Unity\Testing\Doubles\InMemoryMemberRepository;
 use Unity\Testing\Doubles\InMemoryPasswordCredentialRepository;
 use WP_Error;
@@ -113,7 +116,7 @@ beforeEach(function () {
             landlineNumber: $landline,
             preferredContact: $landline !== '' ? PreferredContact::Landline : PreferredContact::Mobile,
         );
-    $this->members = new InMemoryMemberRepository([
+    $people = [
         $responder(11, 'Jo B.'),
         $responder(12, 'Pat R.', '07700 900123', '0117 496 0001'),
         new MemberStub(
@@ -123,7 +126,14 @@ beforeEach(function () {
             anonymousName: 'Sam T.',
             homeGroup: 0,
         ),
-    ]);
+    ];
+    $this->members = new InMemoryMemberRepository($people);
+    // Everyone answers to the search the shared file asks for, and only to it:
+    // what matches a name is Unity's business, not this API's.
+    $this->directory = Mockery::mock(MemberFinder::class);
+    $searched = Mockery::on(static fn (MemberQuery $query): bool => $query->search === 'a b&c');
+    $this->directory->shouldReceive('find')->with($searched)->andReturn($people);
+    $this->directory->shouldReceive('count')->with($searched)->andReturn(count($people));
     $committees = new InMemoryCommitteeRepository(
         [new CommitteeStub('telephones', 'Telephones', id: 1), new CommitteeStub('nights', 'Nights', id: 2, parentId: 1)],
         ['telephones' => [12], 'nights' => []],
@@ -194,7 +204,8 @@ beforeEach(function () {
     (new DirectoryController(
         $current,
         $this->members,
-        new InMemoryGroupRepository([new GroupStub(88, 'Tuesday Bristol')]),
+        $this->directory,
+        new InMemoryGroupFinder([new GroupStub(88, 'Tuesday Bristol')]),
         $resolver,
         $audit,
         $limiter,

@@ -28,6 +28,8 @@ use Sentinel\Monitor\Rest\DeviceAuthController;
 use Sentinel\Monitor\Rest\DirectoryController;
 use Sentinel\Monitor\Rest\OAuthCallbackController;
 use Unity\Core\Interfaces\Container;
+use Unity\Members\Interfaces\MemberLookup;
+use Unity\Members\Interfaces\MemberRepository;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -99,6 +101,13 @@ final class Plugin
         }
 
         self::$container = $unityContainer;
+
+        // Unity before 2.510.0 has no MemberLookup. Every repository already
+        // does what it asks, so there the repository stands in for it. Before
+        // anything here is built: an alert must not wait on a Unity update.
+        if (!interface_exists(MemberLookup::class)) {
+            class_alias(MemberRepository::class, MemberLookup::class);
+        }
 
         // Before anything can query the tables. An update over an active
         // plugin never fires the activation hook; see Schema.

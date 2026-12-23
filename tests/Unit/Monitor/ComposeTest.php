@@ -28,7 +28,8 @@ use Unity\Members\PreferredContact;
 use Unity\Members\ResponderCertification;
 use Unity\Testing\Doubles\GroupStub;
 use Unity\Testing\Doubles\InMemoryCommitteeRepository;
-use Unity\Testing\Doubles\InMemoryGroupRepository;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
 use Unity\Testing\Doubles\InMemoryMemberRepository;
 use WP_Error;
 use WP_REST_Request;
@@ -112,7 +113,8 @@ beforeEach(function () {
         return new DirectoryController(
             new CurrentDevice($this->devices, $this->minter, $gate),
             $members,
-            new InMemoryGroupRepository([new GroupStub(88, 'Tuesday Bristol')]),
+            new InMemoryMemberFinder($this->members),
+            new InMemoryGroupFinder([new GroupStub(88, 'Tuesday Bristol')]),
             new RecipientResolver($this->devices, $members, $this->committees),
             $this->audit,
             new RateLimiter(),
@@ -642,6 +644,46 @@ test('the member directory carries names and home groups but no addresses', func
     $this->assertStringContainsString('Tuesday Bristol', $encoded);
     // The whole reason a directory on every handset is acceptable.
     $this->assertStringNotContainsString('@example.test', $encoded);
+});
+
+test('the directory is searched and paged by name, and totals every page', function () {
+    ($this->enrol)('jo@example.test', 1);
+    foreach ([2 => 'Zed B.', 3 => 'Amy B.', 4 => 'Sam T.'] as $id => $name) {
+        $this->members[] = new MemberStub(id: $id, anonymousName: $name);
+    }
+    $token = ($this->tokenFor)('jo@example.test');
+
+    // Jo B. is the first of three on this search, and so not on this page.
+    $response = ($this->directory)()->members(
+        ($this->authed)($token, ['search' => 'B.', 'page' => 2, 'per_page' => 2])
+    );
+
+    $this->assertInstanceOf(WP_REST_Response::class, $response);
+    $this->assertSame(['Zed B.'], array_column($response->get_data()['members'], 'anonymous_name'));
+    $this->assertSame(2, $response->get_data()['page']);
+    $this->assertSame(3, $response->get_data()['total']);
+});
+
+test('the directory says it is unavailable on a Unity with no finders', function () {
+    $token = ($this->enrol)('jo@example.test', 1);
+    $members = new InMemoryMemberRepository($this->members);
+    $directory = new DirectoryController(
+        new CurrentDevice($this->devices, $this->minter, new ResponderGate($members)),
+        $members,
+        null,
+        null,
+        new RecipientResolver($this->devices, $members, $this->committees),
+        $this->audit,
+        new RateLimiter(),
+    );
+
+    $response = $directory->members(($this->authed)($token));
+
+    $this->assertInstanceOf(WP_Error::class, $response);
+    $this->assertSame('sentinel_directory_unavailable', $response->get_error_code());
+    $this->assertSame(['status' => 503], $response->get_error_data());
+    // What does not need them carries on.
+    $this->assertInstanceOf(WP_REST_Response::class, $directory->contact(($this->authed)($token, ['id' => 1])));
 });
 
 test('the directory marks who can actually be reached', function () {

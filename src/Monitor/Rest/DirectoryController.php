@@ -14,9 +14,13 @@ use Sentinel\Monitor\Devices\CurrentDevice;
 use Sentinel\Monitor\Devices\Device;
 use Sentinel\Logger\HasLogger;
 use Scrutiny\Audit\Interfaces\AuditLogger;
-use Unity\Groups\Interfaces\GroupRepository;
+use Unity\Core\Page;
+use Unity\Groups\GroupQuery;
+use Unity\Groups\Interfaces\GroupFinder;
 use Unity\Members\Interfaces\Member;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberFinder;
+use Unity\Members\Interfaces\MemberLookup;
+use Unity\Members\MemberQuery;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -130,8 +134,9 @@ final class DirectoryController
 
     public function __construct(
         private readonly CurrentDevice $currentDevice,
-        private readonly MemberRepository $members,
-        private readonly GroupRepository $groups,
+        private readonly MemberLookup $members,
+        private readonly ?MemberFinder $directory,
+        private readonly ?GroupFinder $groups,
         private readonly RecipientResolver $recipients,
         private readonly AuditLogger $auditLogger,
         private readonly RateLimiter $rateLimiter,
@@ -219,23 +224,24 @@ final class DirectoryController
         $perPage  = $perPage > 0 ? min($perPage, self::PER_PAGE_MAX) : self::PER_PAGE;
         $search   = (string) ($request->get_param('search') ?? '');
 
-        $args = [
-            'posts_per_page' => $perPage,
-            'paged'          => $page,
-            'orderby'        => 'title',
-            'order'          => 'ASC',
-        ];
+        // On a Unity older than its finders. Only the picker waits for the
+        // update: alerts, contacts and committees need neither.
+        if ($this->directory === null || $this->groups === null) {
+            self::logError('The member directory needs a newer Unity and TSML for Unity.');
 
-        if ($search !== '') {
-            $args['s'] = $search;
+            return new WP_Error(
+                'sentinel_directory_unavailable',
+                'The member directory is not available on this site yet.',
+                ['status' => 503],
+            );
         }
 
-        $members = $this->members->findAll($args);
+        $query = new MemberQuery(search: $search, sortedByName: true, page: new Page($page, $perPage));
 
         return new WP_REST_Response([
-            'members' => $this->present($members),
+            'members' => $this->present($this->directory->find($query), $this->groups),
             'page'    => $page,
-            'total'   => $this->members->count($search !== '' ? ['s' => $search] : []),
+            'total'   => $this->directory->count($query),
         ], 200);
     }
 
@@ -397,16 +403,14 @@ final class DirectoryController
      * Turn a page of members into what the picker shows.
      *
      * <b>Home groups are resolved in one pass, not one per row.</b> The
-     * ids are gathered first and fetched with a single
-     * `findAll(['post__in' => …])`, so the per-row lookups that follow
-     * land on WordPress's object cache — the same batching
-     * Reach's `CallAttemptsPage` does, and for the same reason:
+     * ids are gathered first and fetched with a single query — the same
+     * batching Reach's `CallAttemptsPage` does, and for the same reason:
      * a page of fifty members is otherwise fifty queries.
      *
      * @param array<int, Member> $members
      * @return array<int, array{id: int, anonymous_name: string, home_group: string, reachable: bool}>
      */
-    private function present(array $members): array
+    private function present(array $members, GroupFinder $groups): array
     {
         $groupIds = [];
         foreach ($members as $member) {
@@ -416,7 +420,7 @@ final class DirectoryController
             }
         }
 
-        $groupNames = $this->groupNames($groupIds);
+        $groupNames = $this->groupNames($groupIds, $groups);
 
         $out = [];
         foreach ($members as $member) {
@@ -446,14 +450,14 @@ final class DirectoryController
      * @param array<int, int> $groupIds
      * @return array<int, string>
      */
-    private function groupNames(array $groupIds): array
+    private function groupNames(array $groupIds, GroupFinder $groups): array
     {
         if ($groupIds === []) {
             return [];
         }
 
         $names = [];
-        foreach ($this->groups->findAll(['post__in' => array_values($groupIds)]) as $group) {
+        foreach ($groups->find(new GroupQuery(ids: array_values($groupIds))) as $group) {
             $names[$group->getId()] = $group->getTitle();
         }
 
