@@ -1,0 +1,436 @@
+{
+    "about": "What Monitor and Sentinel say to each other. The same file is kept in bleedingdeacons/sentinel (tests/fixtures) and bleedingdeacons/monitor (Monitor.Tests/Fixtures): change both together. Sentinel's tests send each request and must get its response; Monitor's must send each request and read its response.",
+    "root": "wp-json/sentinel/v1/",
+    "limits": { "message_body": 700 },
+    "sign_in": {
+        "path": "auth/device/start",
+        "query": { "provider": "google", "redirect_uri": "monitor://auth" }
+    },
+    "exchanges": {
+        "enrol with a code": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/exchange",
+                "form": {
+                    "code": "{code}",
+                    "label": "Duty phone",
+                    "platform": "android",
+                    "push_provider": "fcm",
+                    "push_token": "fcm-token",
+                    "public_key": "{public_key}"
+                }
+            },
+            "status": 201,
+            "body": {
+                "token": "{token}",
+                "device_id": 3,
+                "responder": "Jo B.",
+                "platform": "android",
+                "push_provider": "fcm"
+            }
+        },
+        "enrol with a password": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/password",
+                "form": {
+                    "email": "jo@example.test",
+                    "password": "correct horse battery",
+                    "label": "Duty phone",
+                    "platform": "ios",
+                    "push_provider": "",
+                    "push_token": "",
+                    "public_key": "{public_key}"
+                }
+            },
+            "status": 201,
+            "body": {
+                "token": "{token}",
+                "device_id": 3,
+                "responder": "Jo B.",
+                "platform": "ios",
+                "push_provider": ""
+            }
+        },
+        "enrol with firebase, not set up": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/firebase",
+                "form": {
+                    "id_token": "header.payload.signature",
+                    "label": "Duty phone",
+                    "platform": "android",
+                    "push_provider": "fcm",
+                    "push_token": "fcm-token",
+                    "public_key": "{public_key}"
+                }
+            },
+            "status": 503,
+            "body": {
+                "code": "sentinel_firebase_unavailable",
+                "message": "Google sign-in on this device is not set up for this intergroup.",
+                "data": { "status": 503 }
+            }
+        },
+        "enrol with a spent code": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/exchange",
+                "form": {
+                    "code": "spent",
+                    "label": "Duty phone",
+                    "platform": "android",
+                    "push_provider": "fcm",
+                    "push_token": "fcm-token",
+                    "public_key": "{public_key}"
+                }
+            },
+            "status": 400,
+            "body": {
+                "code": "sentinel_invalid_code",
+                "message": "That sign-in link has expired. Please sign in again.",
+                "data": { "status": 400 }
+            }
+        },
+        "enrol with a wrong password": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/password",
+                "form": {
+                    "email": "jo@example.test",
+                    "password": "wrong",
+                    "label": "Duty phone",
+                    "platform": "android",
+                    "push_provider": "",
+                    "push_token": "",
+                    "public_key": "{public_key}"
+                }
+            },
+            "status": 401,
+            "body": {
+                "code": "sentinel_invalid_credentials",
+                "message": "Email or password is incorrect.",
+                "data": { "status": 401 }
+            }
+        },
+        "enrol when not a responder": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/password",
+                "form": {
+                    "email": "sam@example.test",
+                    "password": "correct horse battery",
+                    "label": "Duty phone",
+                    "platform": "android",
+                    "push_provider": "",
+                    "push_token": "",
+                    "public_key": "{public_key}"
+                }
+            },
+            "status": 403,
+            "body": {
+                "code": "sentinel_not_eligible",
+                "message": "Monitor is for certified telephone responders. Please contact your intergroup if you believe this is in error.",
+                "data": { "status": 403 }
+            }
+        },
+        "session": {
+            "request": { "method": "GET", "path": "auth/device/session", "signed_in": true },
+            "status": 200,
+            "body": {
+                "authorised": true,
+                "device_id": 1,
+                "responder": "Jo B.",
+                "platform": "android",
+                "push_provider": "fcm",
+                "label": "Jo's phone",
+                "can_send": true
+            }
+        },
+        "session, signed out": {
+            "request": { "method": "GET", "path": "auth/device/session" },
+            "status": 401,
+            "body": {
+                "code": "sentinel_device_not_authenticated",
+                "message": "This device is not signed in.",
+                "data": { "status": 401 }
+            }
+        },
+        "change the push token": {
+            "request": {
+                "method": "POST",
+                "path": "auth/device/push",
+                "signed_in": true,
+                "form": { "push_provider": "fcm", "push_token": "newer-token", "lock_screen": "hidden" }
+            },
+            "status": 200,
+            "body": { "updated": true, "push_provider": "fcm" }
+        },
+        "sign out": {
+            "request": { "method": "POST", "path": "auth/device/signout", "signed_in": true, "form": {} },
+            "status": 200,
+            "body": { "signed_out": true }
+        },
+        "waiting alerts": {
+            "request": { "method": "GET", "path": "alerts", "signed_in": true },
+            "status": 200,
+            "body": {
+                "alerts": [
+                    {
+                        "id": 1,
+                        "message_uuid": "{message_uuid}",
+                        "kind": "call_request",
+                        "source": "reach",
+                        "level": "red",
+                        "response": "first",
+                        "priority": "urgent",
+                        "title": "Callback wanted",
+                        "body": "Café caller, BS5 — ring back",
+                        "reference": "CR-000123",
+                        "payload": { "district": "BS5" },
+                        "created_at": 1790000000,
+                        "expires_at": 1790000900,
+                        "has_contact": true
+                    },
+                    {
+                        "id": 2,
+                        "message_uuid": "0b0e7a52-6c1c-4c3e-9d3a-0f6f1f1a2b3c",
+                        "kind": "notice",
+                        "source": "sentinel",
+                        "level": "blue",
+                        "response": "none",
+                        "priority": "normal",
+                        "title": "Rota published",
+                        "body": "",
+                        "reference": "",
+                        "payload": [],
+                        "created_at": 1790000000,
+                        "expires_at": 1790003600,
+                        "has_contact": false
+                    }
+                ],
+                "now": 1790000000
+            }
+        },
+        "contact for an alert": {
+            "request": { "method": "GET", "path": "alerts/1/contact", "signed_in": true },
+            "status": 200,
+            "body": { "alert_id": 1, "contact": "Alex, 0117 496 0000" }
+        },
+        "contact for an alert that is not theirs": {
+            "request": { "method": "GET", "path": "alerts/99/contact", "signed_in": true },
+            "status": 404,
+            "body": {
+                "code": "sentinel_unknown_alert",
+                "message": "No such alert.",
+                "data": { "status": 404 }
+            }
+        },
+        "acknowledge": {
+            "request": { "method": "POST", "path": "alerts/1/ack", "signed_in": true, "form": {} },
+            "status": 200,
+            "body": { "acknowledged": true, "alert_id": 1 }
+        },
+        "report an unreadable alert": {
+            "request": { "method": "POST", "path": "alerts/unreadable", "signed_in": true, "form": {} },
+            "status": 204,
+            "body": null
+        },
+        "members": {
+            "request": {
+                "method": "GET",
+                "path": "members",
+                "signed_in": true,
+                "query": { "page": "1", "search": "a b&c" }
+            },
+            "status": 200,
+            "body": {
+                "members": [
+                    { "id": 11, "anonymous_name": "Jo B.", "home_group": "Tuesday Bristol", "reachable": true },
+                    { "id": 12, "anonymous_name": "Pat R.", "home_group": "Tuesday Bristol", "reachable": true },
+                    { "id": 13, "anonymous_name": "Sam T.", "home_group": "", "reachable": false }
+                ],
+                "page": 1,
+                "total": 3
+            }
+        },
+        "contact for a member": {
+            "request": { "method": "GET", "path": "members/12/contact", "signed_in": true },
+            "status": 200,
+            "body": {
+                "id": 12,
+                "mobile_number": "07700 900123",
+                "landline_number": "0117 496 0001",
+                "preferred_contact": "Landline"
+            }
+        },
+        "committees": {
+            "request": { "method": "GET", "path": "committees", "signed_in": true },
+            "status": 200,
+            "body": {
+                "committees": [
+                    { "slug": "telephones", "name": "Telephones", "depth": 0, "handsets": 1 },
+                    { "slug": "nights", "name": "Nights", "depth": 1, "handsets": 0 }
+                ]
+            }
+        },
+        "message a member": {
+            "request": {
+                "method": "POST",
+                "path": "alerts",
+                "signed_in": true,
+                "form": {
+                    "subject": "Cover needed",
+                    "body": "Can you take Friday?",
+                    "level": "yellow",
+                    "response": "first",
+                    "member_id": "12"
+                }
+            },
+            "status": 201,
+            "body": { "sent": true, "message_uuid": "{message_uuid}", "handsets": 1 }
+        },
+        "message a committee": {
+            "request": {
+                "method": "POST",
+                "path": "alerts",
+                "signed_in": true,
+                "form": {
+                    "subject": "Cover needed",
+                    "body": "Can anyone take Friday?",
+                    "level": "red",
+                    "response": "none",
+                    "committee": "telephones"
+                }
+            },
+            "status": 201,
+            "body": { "sent": true, "message_uuid": "{message_uuid}", "handsets": 1 }
+        },
+        "message a member with no handset": {
+            "request": {
+                "method": "POST",
+                "path": "alerts",
+                "signed_in": true,
+                "form": {
+                    "subject": "Cover needed",
+                    "body": "Can you take Friday?",
+                    "level": "yellow",
+                    "response": "first",
+                    "member_id": "13"
+                }
+            },
+            "status": 404,
+            "body": {
+                "code": "sentinel_no_handsets",
+                "message": "That member has no handset enrolled.",
+                "data": { "status": 404 }
+            }
+        },
+        "message too often": {
+            "request": {
+                "method": "POST",
+                "path": "alerts",
+                "signed_in": true,
+                "form": {
+                    "subject": "Cover needed",
+                    "body": "Can you take Friday?",
+                    "level": "yellow",
+                    "response": "first",
+                    "member_id": "12"
+                }
+            },
+            "status": 429,
+            "body": {
+                "code": "sentinel_rate_limited",
+                "message": "Too many messages from this handset. Wait a few minutes and try again.",
+                "data": { "status": 429 }
+            }
+        },
+        "reply": {
+            "request": {
+                "method": "POST",
+                "path": "alerts/1/reply",
+                "signed_in": true,
+                "form": { "body": "On my way" }
+            },
+            "status": 201,
+            "body": { "replied": true, "alert_id": 1, "reply_id": 1 }
+        },
+        "resend": {
+            "request": { "method": "POST", "path": "alerts/1/resend", "signed_in": true, "form": {} },
+            "status": 201,
+            "body": { "resent": true, "alert_id": 1, "raised": 2 }
+        }
+    },
+    "pushes": {
+        "call request": {
+            "alert_id": "1",
+            "message_uuid": "{message_uuid}",
+            "kind": "call_request",
+            "source": "reach",
+            "level": "red",
+            "response": "first",
+            "priority": "urgent",
+            "title": "Callback wanted",
+            "body": "Café caller, BS5 — ring back",
+            "reference": "CR-000123",
+            "has_contact": "1",
+            "channel": "monitor_alerts",
+            "sound": "monitor_alert",
+            "district": "BS5"
+        },
+        "acknowledged by somebody else": {
+            "alert_id": "2",
+            "message_uuid": "{message_uuid}",
+            "kind": "message_acknowledged",
+            "source": "sentinel",
+            "level": "blue",
+            "response": "none",
+            "priority": "normal",
+            "title": "Jo B. acknowledged",
+            "body": "Cover needed",
+            "reference": "",
+            "has_contact": "0",
+            "channel": "monitor_notices",
+            "sound": "monitor_alert",
+            "ack_message_uuid": "0b0e7a52-6c1c-4c3e-9d3a-0f6f1f1a2b3c",
+            "ack_alert_id": "1",
+            "ack_responder": "Jo B.",
+            "ack_device_id": "1",
+            "ack_at": "1790000000"
+        },
+        "reply": {
+            "alert_id": "2",
+            "message_uuid": "{message_uuid}",
+            "kind": "message_reply",
+            "source": "monitor",
+            "level": "blue",
+            "response": "none",
+            "priority": "normal",
+            "title": "Jo B. replied",
+            "body": "On my way",
+            "reference": "",
+            "has_contact": "0",
+            "channel": "monitor_notices",
+            "sound": "monitor_alert",
+            "reply_to_alert_id": "1",
+            "reply_message_uuid": "0b0e7a52-6c1c-4c3e-9d3a-0f6f1f1a2b3c",
+            "replied_by": "Jo B."
+        },
+        "handset removed": {
+            "alert_id": "1",
+            "message_uuid": "{message_uuid}",
+            "kind": "device_removed",
+            "source": "sentinel",
+            "level": "blue",
+            "response": "none",
+            "priority": "normal",
+            "title": "This handset has been removed",
+            "body": "An administrator has taken this handset off the alert rota. It will stop receiving alerts. Sign in again to enrol it afresh.",
+            "reference": "",
+            "has_contact": "0",
+            "channel": "monitor_notices",
+            "sound": "monitor_alert"
+        }
+    }
+}
