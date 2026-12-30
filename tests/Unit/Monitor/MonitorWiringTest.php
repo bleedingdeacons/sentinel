@@ -11,6 +11,7 @@ use ReflectionClass;
 use RuntimeException;
 use Scrutiny\Audit\Interfaces\AuditLogger;
 use Scrutiny\Testing\Doubles\SpyAuditLogger;
+use Sentinel\Monitor\Alerts\RecipientResolver;
 use Sentinel\Monitor\Auth\DeviceTokenMinter;
 use Sentinel\Monitor\Core\MonitorServiceProvider;
 use Sentinel\Monitor\Core\Settings;
@@ -20,16 +21,19 @@ use Sentinel\Monitor\Devices\MemberLookupUnavailable;
 use Sentinel\Monitor\Devices\ResponderGate;
 use Sentinel\Monitor\MonitorServices;
 use Sentinel\Monitor\Plugin;
+use Sentinel\Monitor\Rest\DirectoryController;
 use Sentinel\Tests\Monitor\Fixtures\InMemoryDeviceRepository;
 use Sentinel\Tests\Monitor\Fixtures\MemberStub;
 use Sentinel\Tests\Monitor\Fixtures\WpdbStub;
 use Unity\Auth\Interfaces\PasswordCredentialRepository;
 use Unity\Committees\Interfaces\CommitteeRepository;
-use Unity\Groups\Interfaces\GroupRepository;
+use Unity\Groups\Interfaces\GroupFinder;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 use Unity\Testing\Doubles\FakeContainer;
 use Unity\Testing\Doubles\InMemoryCommitteeRepository;
-use Unity\Testing\Doubles\InMemoryGroupRepository;
+use Unity\Testing\Doubles\InMemoryGroupFinder;
+use Unity\Testing\Doubles\InMemoryMemberFinder;
 use Unity\Testing\Doubles\InMemoryMemberRepository;
 use Unity\Testing\Doubles\InMemoryPasswordCredentialRepository;
 use WP_Error;
@@ -51,7 +55,8 @@ function monitorContainer(?MemberRepository $members = null): FakeContainer
     return new FakeContainer([
         MemberRepository::class             => $members ?? new InMemoryMemberRepository([]),
         CommitteeRepository::class          => new InMemoryCommitteeRepository(),
-        GroupRepository::class              => new InMemoryGroupRepository([]),
+        MemberFinder::class                 => new InMemoryMemberFinder(),
+        GroupFinder::class                  => new InMemoryGroupFinder(),
         PasswordCredentialRepository::class => new InMemoryPasswordCredentialRepository(),
         AuditLogger::class                  => new SpyAuditLogger(),
     ]);
@@ -105,6 +110,20 @@ test('the container and the unity free path share one of each service', function
 
     $this->assertSame(MonitorServices::settings(), $container->get(Settings::class));
     $this->assertSame(MonitorServices::devices(), $container->get(DeviceRepository::class));
+});
+
+test('the module still starts on a Unity with no finders', function () {
+    // Alerts have to go out whichever of the two plugins is updated first.
+    $container = new FakeContainer([
+        MemberRepository::class             => new InMemoryMemberRepository([]),
+        CommitteeRepository::class          => new InMemoryCommitteeRepository(),
+        PasswordCredentialRepository::class => new InMemoryPasswordCredentialRepository(),
+        AuditLogger::class                  => new SpyAuditLogger(),
+    ]);
+    Plugin::init($container);
+
+    $this->assertInstanceOf(DirectoryController::class, $container->get(DirectoryController::class));
+    $this->assertInstanceOf(RecipientResolver::class, $container->get(RecipientResolver::class));
 });
 
 test('nothing is registered under a Guardian class name', function () {

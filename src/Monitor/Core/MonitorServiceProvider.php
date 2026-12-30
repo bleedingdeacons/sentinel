@@ -48,7 +48,8 @@ use Sentinel\Monitor\Rest\OAuthCallbackController;
 use Unity\Auth\Interfaces\PasswordCredentialRepository;
 use Unity\Committees\Interfaces\CommitteeRepository;
 use Unity\Core\Interfaces\Container;
-use Unity\Groups\Interfaces\GroupRepository;
+use Unity\Groups\Interfaces\GroupFinder;
+use Unity\Members\Interfaces\MemberFinder;
 use Unity\Members\Interfaces\MemberRepository;
 
 /**
@@ -201,7 +202,8 @@ final class MonitorServiceProvider
         $container->register(DirectoryController::class, fn(ContainerInterface $c) => new DirectoryController(
             $c->get(CurrentDevice::class),
             $c->get(MemberRepository::class),
-            $c->get(GroupRepository::class),
+            $c->has(MemberFinder::class) ? $c->get(MemberFinder::class) : null,
+            $c->has(GroupFinder::class) ? $c->get(GroupFinder::class) : null,
             $c->get(RecipientResolver::class),
             $c->get(AuditLogger::class),
             $c->get(RateLimiter::class),

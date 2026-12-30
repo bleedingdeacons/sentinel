@@ -17,7 +17,7 @@ use Sentinel\Monitor\Auth\OutreachEligibility;
 use Sentinel\Monitor\Auth\StateStore;
 use Sentinel\Monitor\Core\RateLimiter;
 use Sentinel\Monitor\Devices\ResponderGate;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -72,7 +72,7 @@ final class OAuthCallbackController
     public function __construct(
         private readonly ProviderRegistry $providers,
         private readonly StateStore $stateStore,
-        private readonly MemberRepository $members,
+        private readonly MemberLookup $members,
         private readonly DeviceCodeStore $deviceCodes,
         private readonly DeviceRedirectValidator $deviceRedirects,
         private readonly ResponderGate $responderGate,

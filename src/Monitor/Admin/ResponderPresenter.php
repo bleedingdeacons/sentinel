@@ -9,7 +9,7 @@ if (!defined('ABSPATH')) {
 }
 
 use Unity\Members\Interfaces\Member;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 
 /**
  * Turns a responder's email address into the two things an admin table
@@ -34,7 +34,7 @@ use Unity\Members\Interfaces\MemberRepository;
  *
  * The memo is on the *member*, not on either output, so asking for a
  * name and then a cell for the same address is still one
- * MemberRepository::findByEmail(). That is not a micro-optimisation —
+ * MemberLookup::findByEmail(). That is not a micro-optimisation —
  * Reach's `CallAttemptsPageTest` asserts the count, and
  * it caught this class doing it twice.
  *
@@ -64,7 +64,7 @@ final class ResponderPresenter
     /** @var array<string, string> */
     private array $cells = [];
 
-    public function __construct(private readonly MemberRepository $members)
+    public function __construct(private readonly MemberLookup $members)
     {
     }
 

@@ -9,7 +9,7 @@ if (!defined('ABSPATH')) {
 }
 
 use Unity\Members\Interfaces\Member;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 
 /**
  * The single answer to "may this person use Monitor?".
@@ -63,7 +63,7 @@ use Unity\Members\Interfaces\MemberRepository;
  */
 final class ResponderGate
 {
-    public function __construct(private readonly MemberRepository $members)
+    public function __construct(private readonly MemberLookup $members)
     {
     }
 

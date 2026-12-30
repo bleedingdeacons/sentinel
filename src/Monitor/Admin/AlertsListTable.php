@@ -12,7 +12,7 @@ use Sentinel\Monitor\Alerts\Alert;
 use Sentinel\Monitor\Alerts\AlertReply;
 use Sentinel\Monitor\Alerts\AlertReplyRepository;
 use Sentinel\Monitor\Alerts\AlertRepository;
-use Unity\Members\Interfaces\MemberRepository;
+use Unity\Members\Interfaces\MemberLookup;
 use WP_List_Table;
 
 /**
@@ -55,7 +55,7 @@ final class AlertsListTable extends WP_List_Table
 
     public function __construct(
         private readonly AlertRepository $alerts,
-        MemberRepository $members,
+        MemberLookup $members,
         private readonly AlertReplyRepository $replies,
     ) {
         $this->responders = new ResponderPresenter($members);
