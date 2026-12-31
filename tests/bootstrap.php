@@ -42,6 +42,9 @@ require_once __DIR__ . '/../vendor/autoload.php';
 
 Bootstrap::load(['wordpress', 'rest']);
 
+// The rate limit's counter.
+require_once __DIR__ . '/Support/object-cache.php';
+
 // Unity and Scrutiny, for the Monitor module's tests. The module is written
 // against their interfaces and the doubles they ship at
 // {Unity,Scrutiny}\Testing\Doubles; a PSR-4 autoloader over each sibling
