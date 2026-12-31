@@ -165,26 +165,26 @@
         },
         {
             "name": "bleedingdeacons/warden",
-            "version": "v1.3.0",
+            "version": "v1.5.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/bleedingdeacons/warden.git",
-                "reference": "db6d5a6343cfe1db7d289f32767ee4ae2b5f4ee8"
+                "reference": "e92df294b065cb8d07fad49a32d489313e7033a0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/bleedingdeacons/warden/zipball/db6d5a6343cfe1db7d289f32767ee4ae2b5f4ee8",
-                "reference": "db6d5a6343cfe1db7d289f32767ee4ae2b5f4ee8",
+                "url": "https://api.github.com/repos/bleedingdeacons/warden/zipball/e92df294b065cb8d07fad49a32d489313e7033a0",
+                "reference": "e92df294b065cb8d07fad49a32d489313e7033a0",
                 "shasum": ""
             },
             "require": {
-                "php": ">=8.4"
+                "php": ">=8.5"
             },
             "require-dev": {
                 "bleedingdeacons/wp-mocks": "^3.0",
                 "mockery/mockery": "^1.4",
                 "pestphp/pest": "^5.2",
-                "phpstan/phpstan": "^2.0",
+                "phpstan/phpstan": "^2.3",
                 "phpunit/phpunit": "^13.0",
                 "squizlabs/php_codesniffer": "^4.0",
                 "szepeviktor/phpstan-wordpress": "^2.0"
@@ -241,10 +241,10 @@
             ],
             "description": "API keys for the Bleeding Deacons suite: key format, Argon2id hashing, fixed-cost verification, reading the key from a request, a once-per-request permission check, and a single-key manager with its admin section. Shared by Integrity, Promises and Sentinel. A Composer library, not a WordPress plugin.",
             "support": {
-                "source": "https://github.com/bleedingdeacons/warden/tree/v1.3.0",
+                "source": "https://github.com/bleedingdeacons/warden/tree/v1.5.1",
                 "issues": "https://github.com/bleedingdeacons/warden/issues"
             },
-            "time": "2026-12-03T22:31:29+00:00"
+            "time": "2026-12-31T01:28:38+00:00"
         }
     ],
     "packages-dev": [
